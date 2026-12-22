@@ -111,7 +111,7 @@ public class Relevo implements ModInitializer {
 		MinecraftServer server = quien.getServer();
 		String mundo = StringArgumentType.getString(context, MUNDO).toLowerCase(Locale.ROOT);
 
-		if (!server.isSingleplayerOwner(player.getGameProfile()) && !quien.hasPermission(2)) {
+		if (!server.isSingleplayerOwner(player.getGameProfile()) && !Version.manda(quien)) {
 			quien.sendFailure(Component.literal("Solo puede borrar mundos quien tiene abierta la partida."));
 			return 0;
 		} else if (!seguro) {

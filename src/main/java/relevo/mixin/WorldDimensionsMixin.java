@@ -23,10 +23,12 @@ abstract class WorldDimensionsMixin {
 		}
 	}
 
+	//#if <26
 	@ModifyExpressionValue(method = "bake", at = @At(value = "INVOKE", target = "Ljava/util/List;size()I"))
 	private int relevo$noContarCreativo(int size, @Local(argsOnly = true) Registry<LevelStem> registry) {
 		boolean incluida = registry.containsKey(Relevo.CREATIVO_ID)
 				|| ((WorldDimensions) (Object) this).dimensions().keySet().stream().anyMatch(key -> key.location().equals(Relevo.CREATIVO_ID));
 		return incluida ? size - 1 : size;
 	}
+	//#end
 }

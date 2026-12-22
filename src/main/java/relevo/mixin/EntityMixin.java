@@ -28,10 +28,19 @@ abstract class EntityMixin {
 		}
 	}
 
+	//#if <1.21.6
 	@Inject(method = "load", at = @At("HEAD"))
 	private void relevo$mundoQuitado(CompoundTag datos, CallbackInfo ci) {
 		if ((Object) this instanceof ServerPlayer player) {
-			Perfiles.alCargar(player, datos);
+			Perfiles.alCargar(player.server, datos);
 		}
 	}
+	//#elif <1.21.9
+	//$ @Inject(method = "load", at = @At("HEAD"))
+	//$ private void relevo$mundoQuitado(net.minecraft.world.level.storage.ValueInput datos, CallbackInfo ci) {
+	//$ 	if ((Object) this instanceof ServerPlayer player && datos instanceof TagValueInputAccessor deDisco) {
+	//$ 		Perfiles.alCargar(player.server, deDisco.relevo$datos());
+	//$ 	}
+	//$ }
+	//#end
 }

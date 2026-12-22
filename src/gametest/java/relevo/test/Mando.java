@@ -8,7 +8,6 @@ import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConnectScreen;
@@ -71,17 +70,26 @@ public final class Mando implements ClientModInitializer {
 			LOG.info("VER {}", texto);
 		}
 		case "clic" -> minecraft.screen.children().stream().filter(pieza -> pieza instanceof Button boton && boton.getMessage().getString().contains(resto))
-				.map(Button.class::cast).findFirst().ifPresentOrElse(Button::onPress, () -> LOG.error("No hay botón: {}", resto));
+				.map(Button.class::cast).findFirst().ifPresentOrElse(Mando::pulsar, () -> LOG.error("No hay botón: {}", resto));
 		case "comando" -> minecraft.player.connection.sendCommand(resto);
 		case "pausa" -> minecraft.setScreen(new PauseScreen(true));
 		case "soltar" -> minecraft.setScreen(null);
-		case "foto" -> Screenshot.grab(minecraft.gameDirectory, resto + ".png", minecraft.getMainRenderTarget(), mensaje -> { });
 		case "abrir" -> minecraft.createWorldOpenFlows().openWorld(resto, () -> LOG.info("cancelado"));
 		case "entrar" -> ConnectScreen.startConnecting(new TitleScreen(), minecraft, ServerAddress.parseString(resto),
 				new ServerData("prueba", resto, ServerData.Type.OTHER), false, null);
 		case "altf4" -> minecraft.stop();
 		case "apagar" -> Runtime.getRuntime().halt(1);
 		default -> LOG.error("¿?");
+		}
+	}
+
+	private static void pulsar(Button boton) {
+		if (boton.active) {
+			//#if <1.21.9
+			boton.onPress();
+			//#else
+			//$ boton.onPress(new net.minecraft.client.input.KeyEvent(0, 0, 0));
+			//#end
 		}
 	}
 }

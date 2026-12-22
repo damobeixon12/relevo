@@ -174,7 +174,7 @@ public final class Partida implements ClientModInitializer {
 				String mensaje = Emisor.mensaje();
 
 				if (mensaje != null) {
-					dibujo.drawCenteredString(minecraft.font, mensaje, actual.width / 2, actual.height / 2 + 24, 0xFFFFFF);
+					dibujo.drawCenteredString(minecraft.font, mensaje, actual.width / 2, actual.height / 2 + 24, 0xFFFFFFFF);
 				}
 			});
 		}
@@ -245,8 +245,13 @@ public final class Partida implements ClientModInitializer {
 
 		Emisor.actual.elegido = amigo;
 		pasando = true;
+		//#if <1.21.6
 		minecraft.level.disconnect();
 		minecraft.disconnect(new GenericMessageScreen(Component.literal("Pasando la partida…")));
+		//#else
+		//$ minecraft.level.disconnect(Component.literal("Pasando la partida…"));
+		//$ minecraft.disconnect(new GenericMessageScreen(Component.literal("Pasando la partida…")), false);
+		//#end
 		minecraft.setScreen(new TitleScreen());
 	}
 

@@ -87,24 +87,24 @@ public final class Perfiles {
 			boolean aparte = !mundo.equals(SURVIVAL);
 			level = aparte ? server.getLevel(Mundos.clave(mundo)) : server.overworld();
 			Vec3 spawn = aparte ? Mundos.spawn(level) : player.adjustSpawnLocation(level, level.getSharedSpawnPos()).getBottomCenter();
-			player.teleportTo(level, spawn.x, spawn.y, spawn.z, 0, 0);
+			Version.llevar(player, level, spawn.x, spawn.y, spawn.z, 0, 0);
 			return;
 		}
 
 		ListTag pos = destino.getList("Pos", Tag.TAG_DOUBLE);
 		ListTag rot = destino.getList("Rotation", Tag.TAG_FLOAT);
-		player.teleportTo(level, pos.getDouble(0), pos.getDouble(1), pos.getDouble(2), rot.getFloat(0), rot.getFloat(1));
+		Version.llevar(player, level, pos.getDouble(0), pos.getDouble(1), pos.getDouble(2), rot.getFloat(0), rot.getFloat(1));
 	}
 
 	/**
 	 * Han quitado la carpeta del mundo donde se quedó este jugador. Minecraft lo mandaría al survival con el inventario que llevaba:
 	 * aquí se cambian sus datos por los del survival antes de que los lea. Los otros se guardan por si el mundo vuelve.
 	 */
-	public static void alCargar(ServerPlayer player, CompoundTag datos) {
+	public static void alCargar(MinecraftServer server, CompoundTag datos) {
 		ResourceKey<Level> quitado = dimension(datos);
 		CompoundTag otros = porMundo(datos.getCompound(AttachmentTarget.NBT_ATTACHMENT_KEY).getCompound(ID.toString()));
 
-		if (!Mundos.aparte(quitado) || player.server.getLevel(quitado) != null || !otros.contains(SURVIVAL)) {
+		if (!Mundos.aparte(quitado) || server.getLevel(quitado) != null || !otros.contains(SURVIVAL)) {
 			return;
 		}
 
@@ -140,7 +140,7 @@ public final class Perfiles {
 			entrante = perfilNuevo(player, Mundos.modo(destino));
 		}
 
-		CompoundTag saliente = player.saveWithoutId(new CompoundTag());
+		CompoundTag saliente = Version.guardar(player);
 
 		limpiar(player);
 		entrante.put("Pos", saliente.get("Pos"));
@@ -156,7 +156,7 @@ public final class Perfiles {
 			entrante.put("Tags", new ListTag());
 		}
 
-		player.load(entrante);
+		Version.cargar(player, entrante);
 		otros.put(mundo(player.level()), saliente);
 		player.setAttached(OTROS, otros);
 
@@ -171,7 +171,7 @@ public final class Perfiles {
 	private static void limpiar(ServerPlayer player) {
 		player.removeAllEffects();
 		player.stopFallFlying();
-		player.setRespawnPosition(Level.OVERWORLD, null, 0, false, false);
+		Version.ponerCama(player, Level.OVERWORLD, null);
 		player.setLastDeathLocation(Optional.empty());
 
 		AttributeSupplier base = DefaultAttributes.getSupplier(EntityType.PLAYER);
@@ -185,9 +185,13 @@ public final class Perfiles {
 			valor.setBaseValue(base.getBaseValue(atributo));
 
 			// Solo los permanentes, que son los que se guardan: los del equipo los gestiona el juego al cambiar de objeto.
+			//#if <1.21.5
 			for (Tag modificador : valor.save().getList("modifiers", Tag.TAG_COMPOUND)) {
 				valor.removeModifier(ResourceLocation.parse(((CompoundTag) modificador).getString("id")));
 			}
+			//#else
+			//$ List.copyOf(valor.getPermanentModifiers()).forEach(valor::removeModifier);
+			//#end
 		}
 	}
 
@@ -196,7 +200,7 @@ public final class Perfiles {
 		// Crear un ServerPlayer le asigna los logros de ese UUID: hay que devolvérselos al jugador real.
 		player.server.getPlayerList().getPlayerAdvancements(player);
 
-		CompoundTag perfil = nuevo.saveWithoutId(new CompoundTag());
+		CompoundTag perfil = Version.guardar(nuevo);
 		perfil.putInt("playerGameType", modo.getId());
 		return perfil;
 	}

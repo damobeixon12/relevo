@@ -119,9 +119,16 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 processResources {
-	def datos = [version: project.version, minecraft: esta.rango, java: moderna ? 25 : 21]
+	def datos = [version: project.version, minecraft: esta.rango, java: moderna ? 25 : 21,
+			propios: numero(mc) >= numero('1.21.9') ? '"CargarJugadorMixin", ' : numero(mc) >= numero('1.21.6') ? '"TagValueInputAccessor", ' : '']
 	inputs.properties datos
 	filesMatching(['fabric.mod.json', '*.mixins.json']) { expand datos }
+}
+
+processGametestResources {
+	def datos = [java: moderna ? 25 : 21]
+	inputs.properties datos
+	filesMatching('*.mixins.json') { expand datos }
 }
 
 jar { from('LICENSE') }

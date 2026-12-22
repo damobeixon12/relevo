@@ -20,8 +20,11 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 
 import relevo.Mundos;
+import relevo.Version;
 
+import static relevo.test.CreativoTest.cierto;
 import static relevo.test.CreativoTest.comando;
+import static relevo.test.CreativoTest.falso;
 import static relevo.test.CreativoTest.igual;
 import static relevo.test.CreativoTest.survival;
 import static relevo.test.CreativoTest.terminar;
@@ -43,7 +46,7 @@ public class MundosTest implements FabricGameTest {
 		igual(t, p.getInventory().countItem(item), cuantos, item + " en " + donde(p));
 	}
 
-	@GameTest(template = EMPTY_STRUCTURE)
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
 	public void cadaMundoTieneSuInventario(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
@@ -53,7 +56,8 @@ public class MundosTest implements FabricGameTest {
 		comando(p, "cr creativo");
 		comando(p, "cr nul plano");
 
-		t.runAfterDelay(5, () -> {
+		// Con el PC cargado, Minecraft retrasa un poco lo que se deja para el final del tick. Y no se puede meter una espera dentro de otra.
+		t.startSequence().thenWaitUntil(() -> cierto(t, nivel(p.server, "normal1") != null, "no se ha creado")).thenExecute(() -> {
 			MinecraftServer server = p.server;
 			igual(t, Files.exists(carpeta(server).resolve("nul/level.dat")), false, "se ha creado un mundo con un nombre prohibido");
 			comando(p, "sv mi-plano");
@@ -66,13 +70,13 @@ public class MundosTest implements FabricGameTest {
 			comando(p, "sv vacio1");
 			igual(t, donde(p), "vacio1", "mundo");
 			lleva(t, p, Items.STONE, 0);
-			t.assertFalse(p.serverLevel().getBlockState(p.blockPosition().below()).isAir(), "aparece cayendo al vacío");
+			falso(t, p.serverLevel().getBlockState(p.blockPosition().below()).isAir(), "aparece cayendo al vacío");
 			p.getInventory().setItem(0, new ItemStack(Items.BEACON, 1));
 
 			comando(p, "sv normal1");
 			igual(t, donde(p), "normal1", "mundo");
 			lleva(t, p, Items.BEACON, 0);
-			t.assertTrue(p.serverLevel().getSeed() != server.overworld().getSeed(), "el mundo normal repite la semilla del survival");
+			cierto(t, p.serverLevel().getSeed() != server.overworld().getSeed(), "el mundo normal repite la semilla del survival");
 
 			comando(p, "sv no-existe");
 			igual(t, donde(p), "normal1", "mundo tras un nombre que no existe");
@@ -87,16 +91,16 @@ public class MundosTest implements FabricGameTest {
 	}
 
 	/** El perfil de la 0.2.0, donde solo existía el otro mundo, tiene que seguir valiendo. */
-	@GameTest(template = EMPTY_STRUCTURE)
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
 	public void conservaLosInventariosDeLaVersionAnterior(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
 		comando(p, "creativo");
 		p.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
-		CompoundTag disco = p.saveWithoutId(new CompoundTag());
+		CompoundTag disco = Version.guardar(p);
 		CompoundTag adjuntos = disco.getCompound("fabric:attachments");
 		adjuntos.put("relevo:otro_perfil", adjuntos.getCompound("relevo:otro_perfil").getCompound("survival"));
-		p.load(disco);
+		Version.cargar(p, disco);
 
 		comando(p, "survival");
 		lleva(t, p, Items.DIAMOND, 7);
@@ -106,61 +110,59 @@ public class MundosTest implements FabricGameTest {
 	}
 
 	/** Si se quita la carpeta del mundo donde se quedó alguien, no puede aparecer en el survival con lo que llevaba. */
-	@GameTest(template = EMPTY_STRUCTURE)
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
 	public void quitarUnMundoNoCuelaSuInventario(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
 		comando(p, "creativo");
 		p.getInventory().setItem(0, new ItemStack(Items.NETHERITE_BLOCK, 64));
-		CompoundTag disco = p.saveWithoutId(new CompoundTag());
+		CompoundTag disco = Version.guardar(p);
 		disco.putString("Dimension", "relevo:quitado");
 		p.server.getPlayerList().remove(p);
 
 		ServerPlayer vuelve = survival(t);
-		vuelve.load(disco);
+		//#if >=1.21.9
+		//$ relevo.Perfiles.alCargar(vuelve.server, disco); // Aquí lo hace Minecraft antes de crear al jugador.
+		//#end
+		Version.cargar(vuelve, disco);
 		igual(t, disco.getString("Dimension"), "minecraft:overworld", "dimensión en la que aparece");
 		lleva(t, vuelve, Items.DIAMOND, 7);
 		lleva(t, vuelve, Items.NETHERITE_BLOCK, 0);
-		CompoundTag otros = vuelve.saveWithoutId(new CompoundTag()).getCompound("fabric:attachments").getCompound("relevo:otro_perfil");
+		CompoundTag otros = Version.guardar(vuelve).getCompound("fabric:attachments").getCompound("relevo:otro_perfil");
 		igual(t, otros.getAllKeys(), java.util.Set.of("quitado"), "perfiles guardados");
 		terminar(t, vuelve);
 	}
 
 	/** Al borrarlo salen los de dentro, desaparece del disco y otro con el mismo nombre empieza de cero. */
-	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 500)
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 2000)
 	public void borrarUnMundo(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		MinecraftServer server = p.server;
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
 		comando(p, "cr viejo plano");
 
-		t.runAfterDelay(5, () -> {
+		t.startSequence().thenWaitUntil(() -> cierto(t, nivel(server, "viejo") != null, "no se ha creado")).thenExecute(() -> {
 			comando(p, "sv viejo");
 			p.getInventory().setItem(0, new ItemStack(Items.BEACON, 9));
 			nivel(server, "viejo").setChunkForced(50, 50, true);
 			comando(p, "borrar viejo seguro"); // No es el host.
-		});
-		t.runAfterDelay(10, () -> {
+		}).thenIdle(20).thenExecute(() -> {
 			igual(t, donde(p), "viejo", "mundo tras borrarlo sin permiso");
 			mandar(p, "borrar creativo seguro");
 			mandar(p, "borrar viejo");
-		});
-		t.runAfterDelay(15, () -> {
+		}).thenIdle(20).thenExecute(() -> {
 			igual(t, donde(p), "viejo", "mundo antes de confirmar");
 			mandar(p, "borrar viejo seguro");
-		});
-		t.runAfterDelay(20, () -> {
+		}).thenWaitUntil(() -> {
 			igual(t, donde(p), "overworld", "dónde aparece");
+			cierto(t, nivel(server, "viejo") == null, "el mundo sigue abierto");
+			falso(t, Files.exists(carpeta(server).resolve("viejo")), "la carpeta sigue ahí");
+		}).thenExecute(() -> {
 			lleva(t, p, Items.DIAMOND, 7);
 			lleva(t, p, Items.BEACON, 0);
-		});
-		t.startSequence().thenIdle(25).thenWaitUntil(() -> {
-			t.assertTrue(nivel(server, "viejo") == null, "el mundo sigue abierto");
-			t.assertFalse(Files.exists(carpeta(server).resolve("viejo")), "la carpeta sigue ahí");
-		}).thenExecute(() -> {
-			t.assertTrue(nivel(server, "creativo") != null, "se ha borrado el creativo");
+			cierto(t, nivel(server, "creativo") != null, "se ha borrado el creativo");
 			comando(p, "cr viejo plano");
-		}).thenIdle(5).thenExecute(() -> {
+		}).thenWaitUntil(() -> cierto(t, nivel(server, "viejo") != null, "no se ha vuelto a crear")).thenExecute(() -> {
 			comando(p, "sv viejo");
 			igual(t, donde(p), "viejo", "mundo nuevo con el mismo nombre");
 			lleva(t, p, Items.BEACON, 0);
@@ -173,13 +175,13 @@ public class MundosTest implements FabricGameTest {
 		p.server.getCommands().performPrefixedCommand(p.createCommandSourceStack().withPermission(4), comando);
 	}
 
-	/** Un mundo copiado a la carpeta, con nombre de persona y no de Minecraft. */
-	@GameTest(template = EMPTY_STRUCTURE, batch = "carpeta")
+	/** Un mundo copiado a la carpeta, con nombre de persona y no de Minecraft. Va aparte: vuelve a abrir todos los mundos, también los de otras pruebas. */
+	@GameTest(template = EMPTY_STRUCTURE, batch = "carpeta", timeoutTicks = 200)
 	public void detectaLosMundosPuestosAMano(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		comando(p, "cr molde vacio");
 
-		t.runAfterDelay(5, () -> {
+		t.startSequence().thenWaitUntil(() -> cierto(t, nivel(p.server, "molde") != null, "no se ha creado")).thenExecute(() -> {
 			MinecraftServer server = p.server;
 			Path carpeta = carpeta(server);
 
@@ -189,7 +191,7 @@ public class MundosTest implements FabricGameTest {
 					Files.copy(carpeta.resolve("molde/level.dat"), carpeta.resolve(nombre).resolve("level.dat"));
 				}
 
-				Files.createDirectories(carpeta.resolve("quitado/region")); // Lo que queda en el otro PC al quitar un mundo.
+				Files.createDirectories(carpeta.resolve("reusado/region")); // Lo que queda en el otro PC al quitar un mundo.
 				Files.createDirectories(carpeta.resolve("roto"));
 				Files.write(carpeta.resolve("roto/level.dat"), new byte[] {1, 2, 3});
 			} catch (java.io.IOException e) {
@@ -197,17 +199,14 @@ public class MundosTest implements FabricGameTest {
 			}
 
 			Mundos.cargar(server);
-			t.assertTrue(nivel(server, "mi_construccion") != null, "no ha detectado el mundo con espacios y tilde");
-			t.assertTrue(nivel(server, "survival_2") != null, "no ha detectado el mundo llamado Survival");
-			t.assertTrue(nivel(server, "survival") == null, "un mundo aparte se llama como el survival");
-			t.assertTrue(nivel(server, "roto") == null && Files.exists(carpeta.resolve("roto")), "ha abierto o borrado un mundo roto");
+			cierto(t, nivel(server, "mi_construccion") != null, "no ha detectado el mundo con espacios y tilde");
+			cierto(t, nivel(server, "survival_2") != null, "no ha detectado el mundo llamado Survival");
+			cierto(t, nivel(server, "survival") == null, "un mundo aparte se llama como el survival");
+			cierto(t, nivel(server, "roto") == null && Files.exists(carpeta.resolve("roto")), "ha abierto o borrado un mundo roto");
 			comando(p, "sv mi_construccion");
 			igual(t, donde(p), "mi_construccion", "mundo");
-			comando(p, "cr quitado vacio");
-			t.runAfterDelay(5, () -> {
-				t.assertTrue(nivel(server, "quitado") != null, "no deja reutilizar el nombre de un mundo quitado");
-				terminar(t, p);
-			});
-		});
+			comando(p, "cr reusado vacio");
+		}).thenWaitUntil(() -> cierto(t, nivel(p.server, "reusado") != null, "no deja reutilizar el nombre de un mundo quitado"))
+				.thenExecute(() -> terminar(t, p));
 	}
 }

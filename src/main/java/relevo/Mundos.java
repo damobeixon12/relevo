@@ -30,14 +30,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+//#if <1.21.9
 import net.minecraft.server.level.progress.LoggerChunkProgressListener;
+import net.minecraft.world.level.border.BorderChangeListener;
+//#end
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.border.BorderChangeListener;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.FlatLevelSource;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -76,8 +78,15 @@ public final class Mundos {
 	private static final class MundoAparte extends ServerLevel {
 		MundoAparte(MinecraftServer server, ResourceKey<Level> clave, Datos datos) {
 			super(server, ((MinecraftServerAccessor) server).relevo$executor(), ((MinecraftServerAccessor) server).relevo$carpeta(),
-					new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), clave, datos.stem, LoggerChunkProgressListener.createCompleted(),
-					false, BiomeManager.obfuscateSeed(datos.semilla), List.of(), false, server.overworld().getRandomSequences());
+					new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), clave, datos.stem,
+					//#if <1.21.9
+					LoggerChunkProgressListener.createCompleted(),
+					//#end
+					false, BiomeManager.obfuscateSeed(datos.semilla), List.of(), false
+					//#if <26
+					, server.overworld().getRandomSequences()
+					//#end
+			);
 		}
 
 		/** El constructor de ServerLevel ya la pide: por eso no es un campo. */
@@ -182,6 +191,20 @@ public final class Mundos {
 	}
 
 	private static Datos leer(MinecraftServer server, Path mundo) throws IOException {
+		//#if >=26
+		//$ // Un mundo normal de la 26 lleva su terreno más adentro. Se sube a donde lo busca Minecraft para un mundo aparte.
+		//$ Path dentro = mundo.resolve("dimensions/minecraft/overworld");
+		//$
+		//$ if (Files.isDirectory(dentro)) {
+		//$ 	try (Stream<Path> todo = Files.list(dentro)) {
+		//$ 		for (Path carpeta : (Iterable<Path>) todo::iterator) {
+		//$ 			if (!Files.exists(mundo.resolve(carpeta.getFileName()))) {
+		//$ 				Files.move(carpeta, mundo.resolve(carpeta.getFileName()));
+		//$ 			}
+		//$ 		}
+		//$ 	}
+		//$ }
+		//#end
 		CompoundTag datos = NbtIo.readCompressed(mundo.resolve("level.dat"), NbtAccounter.create(100L << 20)).getCompound("Data");
 		int version = NbtUtils.getDataVersion(datos, -1);
 
@@ -191,20 +214,35 @@ public final class Mundos {
 
 		// Igual que Minecraft al abrir un mundo de una versión anterior.
 		Dynamic<Tag> actual = DataFixTypes.LEVEL.updateToCurrentVersion(server.getFixerUpper(), new Dynamic<>(NbtOps.INSTANCE, datos), version);
+		//#if <26
 		Dynamic<Tag> terreno = DataFixTypes.WORLD_GEN_SETTINGS.updateToCurrentVersion(server.getFixerUpper(), actual.get("WorldGenSettings").orElseEmptyMap(), version);
+		//#else
+		//$ // La 26 guarda el terreno en un archivo suyo. Los mundos de antes y los de /cr lo llevan en level.dat.
+		//$ Path suelto = mundo.resolve("data/minecraft/world_gen_settings.dat");
+		//$ CompoundTag ajustes = Files.exists(suelto) ? NbtIo.readCompressed(suelto, NbtAccounter.create(100L << 20)) : null;
+		//$ Dynamic<Tag> terreno = DataFixTypes.WORLD_GEN_SETTINGS.updateToCurrentVersion(server.getFixerUpper(),
+		//$ 		new Dynamic<>(NbtOps.INSTANCE, ajustes == null ? datos.getCompound("WorldGenSettings") : ajustes.getCompound("data")),
+		//$ 		ajustes == null ? version : NbtUtils.getDataVersion(ajustes, version));
+		//#end
 		Optional<LevelStem> stem = LevelStem.CODEC.parse(server.registryAccess().createSerializationContext(NbtOps.INSTANCE),
 				terreno.get("dimensions").get(LevelStem.OVERWORLD.location().toString()).orElseEmptyMap().getValue())
 				.resultOrPartial(error -> LOG.warn("Terreno desconocido en {}: lo nuevo saldrá vacío. {}", mundo.getFileName(), error));
 		return new Datos(stem.orElseGet(() -> stem(server, Tipo.VACIO)), terreno.get("seed").asLong(0), GameType.byId(actual.get("GameType").asInt(0)),
+				//#if <1.21.9
 				new BlockPos(actual.get("SpawnX").asInt(0), 0, actual.get("SpawnZ").asInt(0)));
+				//#else
+				//$ actual.get("spawn").get("pos").read(BlockPos.CODEC).result().orElse(BlockPos.ZERO).atY(0));
+				//#end
 	}
 
 	private static void abrir(MinecraftServer server, String id, Datos datos) {
 		ResourceKey<Level> clave = clave(id);
 		DATOS.put(clave.location(), datos);
 		ServerLevel level = new MundoAparte(server, clave, datos);
+		//#if <1.21.9
 		level.getWorldBorder().applySettings(server.overworld().getWorldBorder().createSettings());
 		server.overworld().getWorldBorder().addListener(new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder()));
+		//#end
 		((MinecraftServerAccessor) server).relevo$niveles().put(clave, level);
 		ServerWorldEvents.LOAD.invoker().onWorldLoad(server, level);
 	}
@@ -305,12 +343,12 @@ public final class Mundos {
 	}
 
 	private static LevelStem stem(MinecraftServer server, Tipo tipo) {
-		LevelStem normal = server.registryAccess().registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).overworld().orElseThrow();
+		LevelStem normal = server.registryAccess().lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).value().overworld().orElseThrow();
 		return switch (tipo) {
 		case NORMAL -> normal;
 		case PLANO -> new LevelStem(normal.type(), server.getLevel(Relevo.CREATIVO).getChunkSource().getGenerator());
-		case VACIO -> new LevelStem(normal.type(), new FlatLevelSource(server.registryAccess().registryOrThrow(Registries.FLAT_LEVEL_GENERATOR_PRESET)
-				.getOrThrow(FlatLevelGeneratorPresets.THE_VOID).settings()));
+		case VACIO -> new LevelStem(normal.type(), new FlatLevelSource(server.registryAccess().lookupOrThrow(Registries.FLAT_LEVEL_GENERATOR_PRESET)
+				.getOrThrow(FlatLevelGeneratorPresets.THE_VOID).value().settings()));
 		};
 	}
 

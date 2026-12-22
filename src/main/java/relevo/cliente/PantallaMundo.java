@@ -20,9 +20,11 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.LevelStorageException;
 import net.minecraft.world.level.storage.LevelStorageSource;
+//#if <26.3
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
+//#end
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -100,7 +102,7 @@ final class PantallaMundo extends Screen {
 	@Override
 	public void render(net.minecraft.client.gui.GuiGraphics dibujo, int x, int y, float parcial) {
 		super.render(dibujo, x, y, parcial);
-		dibujo.drawCenteredString(font, title, width / 2, 14, 0xFFFFFF);
+		dibujo.drawCenteredString(font, title, width / 2, 14, 0xFFFFFFFF);
 	}
 
 	@Override
@@ -492,10 +494,22 @@ final class PantallaMundo extends Screen {
 		mostrar("Elige el archivo en la ventana que se ha abierto.");
 		String ruta;
 
+		//#if <26.3
 		try (MemoryStack pila = MemoryStack.stackPush()) {
 			PointerBuffer filtro = pila.pointers(pila.UTF8("*.json"));
 			ruta = TinyFileDialogs.tinyfd_openFileDialog("Archivo de Google", System.getProperty("user.home") + "/Downloads/", filtro, "Archivo de Google (.json)", false);
 		}
+		//#else
+		//$ // Desde la 26.3 la ventana de elegir solo se puede abrir en el hilo principal, y contesta cuando se cierra.
+		//$ var respuesta = new java.util.concurrent.CompletableFuture<String>();
+		//$ var contestar = org.lwjgl.sdl.SDL_DialogFileCallback.create((datos, lista, filtro) -> {
+		//$ 	long primera = lista == 0 ? 0 : org.lwjgl.system.MemoryUtil.memGetAddress(lista);
+		//$ 	respuesta.complete(primera == 0 ? null : org.lwjgl.system.MemoryUtil.memUTF8(primera));
+		//$ });
+		//$ minecraft.execute(() -> org.lwjgl.sdl.SDLDialog.SDL_ShowOpenFileDialog(contestar, 0, 0, null, System.getProperty("user.home") + "/Downloads/", false));
+		//$ ruta = respuesta.join();
+		//$ contestar.free();
+		//#end
 
 		if (ruta != null) {
 			leerArchivo(Path.of(ruta));

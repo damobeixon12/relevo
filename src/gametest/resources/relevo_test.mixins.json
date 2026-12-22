@@ -1,8 +1,8 @@
 {
 	"required": true,
 	"package": "relevo.test.mixin",
-	"compatibilityLevel": "JAVA_21",
+	"compatibilityLevel": "JAVA_${java}",
 	"mixins": ["ChunkMapInvoker", "GameTestServerMixin"],
-	"client": ["WindowMixin"],
+	"client": ["MostrarMixin", "WindowMixin"],
 	"injectors": { "defaultRequire": 1 }
 }

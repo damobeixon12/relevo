@@ -15,6 +15,7 @@ import net.minecraft.stats.Stats;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.block.Portal;
 import net.minecraft.world.phys.Vec3;
 
 import relevo.Relevo;
+import relevo.Version;
 import relevo.test.mixin.ChunkMapInvoker;
 
 public class CreativoTest implements FabricGameTest {
@@ -42,8 +44,20 @@ public class CreativoTest implements FabricGameTest {
 		p.server.getCommands().performPrefixedCommand(p.createCommandSourceStack(), comando);
 	}
 
+	static void cierto(GameTestHelper t, boolean si, String que) {
+		//#if <1.21.5
+		t.assertTrue(si, que);
+		//#else
+		//$ t.assertTrue(si, net.minecraft.network.chat.Component.literal(que));
+		//#end
+	}
+
+	static void falso(GameTestHelper t, boolean no, String que) {
+		cierto(t, !no, que);
+	}
+
 	static void igual(GameTestHelper t, Object real, Object esperado, String que) {
-		t.assertTrue(esperado.equals(real), que + ": esperaba " + esperado + " y hay " + real);
+		cierto(t, esperado.equals(real), que + ": esperaba " + esperado + " y hay " + real);
 	}
 
 	private static void enCreativo(GameTestHelper t, ServerPlayer p, boolean si) {
@@ -59,7 +73,7 @@ public class CreativoTest implements FabricGameTest {
 	public void idaYVueltaNoMezclaNada(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		p.getInventory().setItem(3, new ItemStack(Items.DIAMOND, 7));
-		p.getInventory().armor.set(3, new ItemStack(Items.IRON_HELMET));
+		p.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
 		p.getEnderChestInventory().setItem(5, new ItemStack(Items.ELYTRA));
 		p.giveExperienceLevels(12);
 		p.getFoodData().setFoodLevel(9);
@@ -72,14 +86,14 @@ public class CreativoTest implements FabricGameTest {
 		comando(p, "creativo");
 		enCreativo(t, p, true);
 		igual(t, p.gameMode.getGameModeForPlayer(), GameType.CREATIVE, "modo en creativo");
-		t.assertTrue(p.getAbilities().mayfly, "debería poder volar");
-		t.assertTrue(p.getInventory().isEmpty(), "el inventario pasó al creativo");
-		t.assertTrue(p.getEnderChestInventory().isEmpty(), "el ender chest pasó al creativo");
+		cierto(t, p.getAbilities().mayfly, "debería poder volar");
+		cierto(t, p.getInventory().isEmpty(), "el inventario pasó al creativo");
+		cierto(t, p.getEnderChestInventory().isEmpty(), "el ender chest pasó al creativo");
 		igual(t, p.experienceLevel, 0, "XP en creativo");
 		igual(t, p.getFoodData().getFoodLevel(), 20, "hambre en creativo");
 		igual(t, p.getHealth(), 20f, "vida en creativo");
-		t.assertTrue(p.getActiveEffects().isEmpty(), "los efectos pasaron al creativo");
-		t.assertTrue(p.getTags().isEmpty(), "las etiquetas pasaron al creativo");
+		cierto(t, p.getActiveEffects().isEmpty(), "los efectos pasaron al creativo");
+		cierto(t, p.getTags().isEmpty(), "las etiquetas pasaron al creativo");
 		igual(t, (float) p.getAttributeValue(Attributes.MOVEMENT_SPEED), 0.1f, "velocidad en creativo");
 
 		p.getInventory().setItem(0, new ItemStack(Items.NETHERITE_BLOCK, 64));
@@ -89,17 +103,17 @@ public class CreativoTest implements FabricGameTest {
 		p.addTag("trampa");
 		p.getAttribute(Attributes.SCALE).setBaseValue(4);
 		p.getAttribute(Attributes.MAX_HEALTH).setBaseValue(200);
-		p.setRespawnPosition(Relevo.CREATIVO, new BlockPos(9, -60, 9), 0, true, false);
+		Version.ponerCama(p, Relevo.CREATIVO, new BlockPos(9, -60, 9));
 
 		comando(p, "survival");
 		enCreativo(t, p, false);
 		igual(t, p.gameMode.getGameModeForPlayer(), GameType.SURVIVAL, "modo en survival");
-		t.assertFalse(p.getAbilities().mayfly, "puede volar en survival");
-		t.assertTrue(p.position().distanceTo(new Vec3(x, y, z)) < 0.01, "no volvió a su sitio");
+		falso(t, p.getAbilities().mayfly, "puede volar en survival");
+		cierto(t, p.position().distanceTo(new Vec3(x, y, z)) < 0.01, "no volvió a su sitio");
 		igual(t, p.getInventory().countItem(Items.DIAMOND), 7, "diamantes");
 		igual(t, p.getInventory().countItem(Items.NETHERITE_BLOCK), 0, "netherite del creativo");
-		t.assertTrue(p.getInventory().armor.get(3).is(Items.IRON_HELMET), "perdió el casco");
-		t.assertTrue(p.getEnderChestInventory().getItem(5).is(Items.ELYTRA), "perdió el élitro");
+		cierto(t, p.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "perdió el casco");
+		cierto(t, p.getEnderChestInventory().getItem(5).is(Items.ELYTRA), "perdió el élitro");
 		igual(t, p.getEnderChestInventory().countItem(Items.BEACON), 0, "faros del creativo");
 		igual(t, p.experienceLevel, 12, "niveles");
 		igual(t, p.getFoodData().getFoodLevel(), 9, "hambre");
@@ -107,10 +121,10 @@ public class CreativoTest implements FabricGameTest {
 		igual(t, p.getMaxHealth(), 20f, "vida máxima");
 		igual(t, p.getAttributeValue(Attributes.SCALE), 1.0, "tamaño");
 		igual(t, p.getAttributeValue(Attributes.MOVEMENT_SPEED), velocidad, "velocidad");
-		t.assertTrue(p.hasEffect(MobEffects.MOVEMENT_SPEED), "perdió el efecto");
-		t.assertFalse(p.hasEffect(MobEffects.DAMAGE_RESISTANCE), "efecto del creativo");
+		cierto(t, p.hasEffect(MobEffects.MOVEMENT_SPEED), "perdió el efecto");
+		falso(t, p.hasEffect(MobEffects.DAMAGE_RESISTANCE), "efecto del creativo");
 		igual(t, p.getTags(), java.util.Set.of("equipo_rojo"), "etiquetas");
-		t.assertTrue(p.getRespawnPosition() == null, "reaparecería en el creativo");
+		cierto(t, Version.cama(p) == null, "reaparecería en el creativo");
 
 		comando(p, "creativo");
 		igual(t, p.getInventory().countItem(Items.NETHERITE_BLOCK), 64, "inventario creativo guardado");
@@ -125,12 +139,12 @@ public class CreativoTest implements FabricGameTest {
 		comando(p, "creativo");
 		p.getInventory().setItem(0, new ItemStack(Items.STONE, 5));
 
-		CompoundTag disco = p.saveWithoutId(new CompoundTag());
+		CompoundTag disco = Version.guardar(p);
 		ServerPlayer otro = survival(t);
 		p.server.getPlayerList().remove(p);
 		p = otro;
-		p.teleportTo(p.server.getLevel(Relevo.CREATIVO), 0.5, -60, 0.5, 0, 0);
-		p.load(disco);
+		Version.llevar(p, p.server.getLevel(Relevo.CREATIVO), 0.5, -60, 0.5, 0, 0);
+		Version.cargar(p, disco);
 
 		igual(t, p.getInventory().countItem(Items.STONE), 5, "piedra tras recargar");
 		comando(p, "survival");
@@ -144,10 +158,10 @@ public class CreativoTest implements FabricGameTest {
 	public void teletransportarseTambienCambiaElPerfil(GameTestHelper t) {
 		ServerPlayer p = survival(t);
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
-		p.teleportTo(p.server.getLevel(Relevo.CREATIVO), 50, 0, 50, 0, 0);
+		Version.llevar(p, p.server.getLevel(Relevo.CREATIVO), 50, 0, 50, 0, 0);
 		igual(t, p.getInventory().countItem(Items.DIAMOND), 0, "diamantes tras /tp al creativo");
 		p.getInventory().setItem(0, new ItemStack(Items.BEACON, 64));
-		p.teleportTo(t.getLevel(), 5, 100, 5, 0, 0);
+		Version.llevar(p, t.getLevel(), 5, 100, 5, 0, 0);
 		igual(t, p.getInventory().countItem(Items.BEACON), 0, "faros tras /tp al survival");
 		igual(t, p.getInventory().countItem(Items.DIAMOND), 7, "diamantes tras volver");
 		igual(t, p.gameMode.getGameModeForPlayer(), GameType.SURVIVAL, "modo tras volver");
@@ -160,8 +174,9 @@ public class CreativoTest implements FabricGameTest {
 		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
 		comando(p, "creativo");
 		p.hasChangedDimension(); // Lo que confirma el cliente: hasta entonces es invulnerable.
-		p.kill();
-		t.assertFalse(p.isAlive(), "no murió");
+		p.setHealth(0);
+		p.die(p.damageSources().genericKill());
+		falso(t, p.isAlive(), "no murió");
 		comando(p, "survival");
 		enCreativo(t, p, true);
 
@@ -180,12 +195,12 @@ public class CreativoTest implements FabricGameTest {
 		String criterio = logro.value().criteria().keySet().iterator().next();
 		comando(p, "creativo");
 		p.awardStat(Stats.JUMP, 10);
-		t.assertFalse(p.getAdvancements().award(logro, criterio), "logro conseguido en creativo");
+		falso(t, p.getAdvancements().award(logro, criterio), "logro conseguido en creativo");
 		igual(t, p.getStats().getValue(Stats.CUSTOM.get(Stats.JUMP)), 0, "saltos contados en creativo");
 
 		comando(p, "survival");
 		p.awardStat(Stats.JUMP, 10);
-		t.assertTrue(p.getAdvancements().award(logro, criterio), "en survival los logros deben funcionar");
+		cierto(t, p.getAdvancements().award(logro, criterio), "en survival los logros deben funcionar");
 		igual(t, p.getStats().getValue(Stats.CUSTOM.get(Stats.JUMP)), 10, "saltos en survival");
 		terminar(t, p);
 	}
@@ -238,8 +253,18 @@ public class CreativoTest implements FabricGameTest {
 	public void laDimensionExisteYNoEsExperimental(GameTestHelper t) {
 		ServerLevel creativo = t.getLevel().getServer().getLevel(Relevo.CREATIVO);
 		creativo.getChunk(0, 0);
-		t.assertTrue(creativo.getBlockState(new BlockPos(0, -61, 0)).is(Blocks.GRASS_BLOCK), "el creativo no es plano");
+		cierto(t, creativo.getBlockState(new BlockPos(0, -61, 0)).is(Blocks.GRASS_BLOCK), "el creativo no es plano");
+		//#if <26
 		igual(t, t.getLevel().getServer().getWorldData().worldGenSettingsLifecycle(), Lifecycle.stable(), "estabilidad del mundo");
+		//#else
+		//$ // El server de pruebas ya es experimental de por sí, con su Nether y su End planos: se mira un mundo normal con el creativo.
+		//$ var registros = t.getLevel().registryAccess();
+		//$ var soloCreativo = new net.minecraft.core.MappedRegistry<>(net.minecraft.core.registries.Registries.LEVEL_STEM, Lifecycle.stable());
+		//$ var clave = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.LEVEL_STEM, Relevo.CREATIVO_ID);
+		//$ soloCreativo.register(clave, registros.lookupOrThrow(net.minecraft.core.registries.Registries.LEVEL_STEM).getValueOrThrow(clave), net.minecraft.core.RegistrationInfo.BUILT_IN);
+		//$ var normal = registros.lookupOrThrow(net.minecraft.core.registries.Registries.WORLD_PRESET).getOrThrow(net.minecraft.world.level.levelgen.presets.WorldPresets.NORMAL).value();
+		//$ igual(t, normal.createWorldDimensions().bake(soloCreativo.freeze()).lifecycle(), Lifecycle.stable(), "estabilidad del mundo");
+		//#end
 		t.succeed();
 	}
 }

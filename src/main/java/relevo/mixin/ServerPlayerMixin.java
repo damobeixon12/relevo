@@ -15,12 +15,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import relevo.Mundos;
 import relevo.Perfiles;
+import relevo.Version;
 
 @Mixin(ServerPlayer.class)
 abstract class ServerPlayerMixin {
 	/** Todo viaje entre dimensiones pasa por aquí (/sv, /tp, perlas, otros mods), así que ninguno puede saltarse el cambio de perfil. */
+	//#if <1.21.2
 	@Inject(method = "changeDimension", at = @At("HEAD"))
 	private void relevo$cambiarPerfil(DimensionTransition transition, CallbackInfoReturnable<Entity> cir) {
+	//#else
+	//$ @Inject(method = "teleport(Lnet/minecraft/world/level/portal/TeleportTransition;)Lnet/minecraft/server/level/ServerPlayer;", at = @At("HEAD"))
+	//$ private void relevo$cambiarPerfil(TeleportTransition transition, CallbackInfoReturnable<ServerPlayer> cir) {
+	//#end
 		ServerPlayer player = (ServerPlayer) (Object) this;
 
 		if (!player.isRemoved() && !Perfiles.mundo(player.level()).equals(Perfiles.mundo(transition.newLevel()))) {
@@ -36,8 +42,8 @@ abstract class ServerPlayerMixin {
 		if (Mundos.aparte(player.level().dimension())) {
 			ServerLevel level = player.serverLevel();
 			cir.setReturnValue(new DimensionTransition(level, Mundos.spawn(level), Vec3.ZERO, 0, 0, post));
-		} else if (Mundos.aparte(player.getRespawnDimension())) {
-			player.setRespawnPosition(Level.OVERWORLD, (BlockPos) null, 0, false, false);
+		} else if (Version.cama(player) != null && Mundos.aparte(Version.cama(player))) {
+			Version.ponerCama(player, Level.OVERWORLD, null);
 		}
 	}
 
