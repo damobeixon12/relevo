@@ -1,0 +1,79 @@
+plugins {
+	id 'fabric-loom' version '1.9.2'
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	// Solo conecta los dos PCs sin abrir puertos. Va dentro del .jar.
+	include "maven.modrinth:e4mc:${e4mc_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') { expand 'version': version }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+	options.encoding = 'UTF-8'
+}
+
+sourceSets {
+	gametest {
+		compileClasspath += main.compileClasspath + main.output
+		runtimeClasspath += main.runtimeClasspath + main.output
+	}
+}
+
+loom {
+	mods {
+		relevo { sourceSet sourceSets.main }
+		relevo_test { sourceSet sourceSets.gametest }
+	}
+	runs {
+		gametest {
+			inherit server
+			name 'Game Test'
+			source sourceSets.gametest
+			vmArg '-Dfabric-api.gametest'
+			vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.get()}/junit.xml"
+			runDir 'build/gametest'
+		}
+
+		// Dos Minecraft a la vez en este PC, cada uno con sus carpetas, contra relevo.test.DriveFalso en el puerto 8099.
+		['a', 'b'].each { pc ->
+			"pc${pc.toUpperCase()}" {
+				inherit client
+				name "PC $pc"
+				source sourceSets.gametest
+				runDir "build/pcs/$pc"
+				programArgs '--username', pc == 'a' ? 'Jugador' : 'Amigo', '--width', '640', '--height', '360'
+				vmArgs '-Xmx2G', '-Drelevo.prueba=true', "-Drelevo.dir=${project.layout.buildDirectory.get()}/pcs/$pc-relevo",
+						'-Drelevo.api=http://127.0.0.1:8099', '-Drelevo.token=http://127.0.0.1:8099/token',
+						'-Drelevo.cada=20', '-Drelevo.latido=8', '-Drelevo.caduca=25'
+			}
+		}
+	}
+}
+
+check.dependsOn runGametest
+
+tasks.register('pruebaDrive', JavaExec) {
+	description = 'Prueba las copias con dos PCs y un Google Drive simulados.'
+	classpath = sourceSets.gametest.runtimeClasspath
+	mainClass = 'relevo.test.DriveTest'
+	jvmArgs '-Dstdout.encoding=UTF-8'
+}
+
+check.dependsOn pruebaDrive

@@ -1,0 +1,10 @@
+pluginManagement {
+	repositories {
+		// Espejo oficial: maven.fabricmc.net no responde desde algunos operadores.
+		maven { url = 'https://maven2.fabricmc.net/' }
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+rootProject.name = 'relevo'

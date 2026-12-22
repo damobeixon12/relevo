@@ -1,0 +1,16 @@
+{
+	"schemaVersion": 1,
+	"id": "relevo_test",
+	"version": "1",
+	"entrypoints": {
+		"fabric-gametest": [
+			"relevo.test.CreativoTest", "relevo.test.MundosTest"
+		],
+		"client": [
+			"relevo.test.Mando"
+		]
+	},
+	"mixins": [
+		"relevo_test.mixins.json"
+	]
+}
