@@ -1,5 +1,6 @@
 package relevo.drive;
 
+import java.awt.GraphicsEnvironment;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.BufferedReader;
@@ -40,7 +41,10 @@ import relevo.drive.Nube.Fase;
 public final class Ayudante {
 	private static final BlockingQueue<String> ORDENES = new LinkedBlockingQueue<>();
 	private static volatile Fase fase = Fase.JUGANDO;
-	private static volatile String direccion;
+	/** Por dónde se entra: la de e4mc, y la directa si este PC tiene un puerto abierto. */
+	private static volatile String direccion, directa;
+	private static volatile int puerto;
+	private static long miradaIp;
 	private static volatile boolean callado;
 	private static volatile Ventana ventana;
 	private static volatile String mensaje = "Preparando la copia…";
@@ -78,8 +82,9 @@ public final class Ayudante {
 		ScheduledExecutorService latido = Executors.newSingleThreadScheduledExecutor(tarea -> hilo(tarea, "latido"));
 		Runnable latir = () -> {
 			try {
-				if (!callado && nube.esNuestro(sesion)) {
-					nube.avisar(fase, sesion, direccion);
+				if (!callado) {
+					mirarIp();
+					nube.avisar(fase, sesion, direccion, directa);
 				}
 			} catch (IOException e) {
 				e.printStackTrace(); // Se vuelve a intentar en el siguiente latido.
@@ -93,6 +98,9 @@ public final class Ayudante {
 			if (orden.startsWith("direccion ")) {
 				direccion = orden.substring("direccion ".length());
 				latido.execute(latir);
+			} else if (orden.startsWith("puerto ")) {
+				puerto = Integer.parseInt(orden.substring("puerto ".length()));
+				latido.execute(latir);
 			} else if (orden.equals("callar")) {
 				// Otro PC va a apuntarse como host. Al volver de aquí no queda ningún aviso nuestro en camino que lo pise.
 				latido.submit(() -> callado = true).get();
@@ -102,7 +110,8 @@ public final class Ayudante {
 			} else if (orden.equals("fin")) {
 				callado = false;
 				fase = Fase.SUBIENDO;
-				direccion = null;
+				direccion = directa = null;
+				puerto = 0;
 				latido.execute(latir);
 				boolean bien = subirTodo(cuenta, nube, sesion);
 
@@ -118,6 +127,20 @@ public final class Ayudante {
 				despedir(bien);
 				System.exit(bien ? 0 : 1);
 			}
+		}
+	}
+
+	/** Nuestra dirección en internet puede cambiar a mitad de partida, por ejemplo si se reinicia el router. */
+	private static void mirarIp() {
+		if (puerto == 0 || directa != null && System.currentTimeMillis() - miradaIp < 600_000) {
+			return;
+		}
+
+		try {
+			directa = Drive.ipPublica() + ":" + puerto;
+			miradaIp = System.currentTimeMillis();
+		} catch (IOException e) {
+			e.printStackTrace(); // Se entra por e4mc. En el siguiente latido se vuelve a probar.
 		}
 	}
 
@@ -147,10 +170,14 @@ public final class Ayudante {
 				// Si no termina de cerrarse se sigue: ya no puede dar órdenes.
 			}
 		});
-		SwingUtilities.invokeLater(() -> {
-			ventana = new Ventana();
-			ventana.actualizar();
-		});
+
+		if (!GraphicsEnvironment.isHeadless()) { // Las pruebas corren sin ventanas.
+			SwingUtilities.invokeLater(() -> {
+				ventana = new Ventana();
+				ventana.actualizar();
+			});
+		}
+
 		ORDENES.add("fin");
 	}
 
@@ -228,10 +255,7 @@ public final class Ayudante {
 	private static void soltar(Nube nube, String sesion) {
 		for (int intento = 1; intento <= 3; intento++) {
 			try {
-				if (nube.esNuestro(sesion)) {
-					nube.avisar(Fase.LIBRE, null, null);
-				}
-
+				nube.avisar(Fase.LIBRE, sesion, null, null);
 				return;
 			} catch (IOException e) {
 				e.printStackTrace(); // Si no se consigue, caduca solo en un par de minutos. La copia ya está entera.
@@ -299,6 +323,7 @@ public final class Ayudante {
 			setSize(580, 170);
 			setLocationRelativeTo(null);
 			setAlwaysOnTop(true);
+			setAutoRequestFocus(false); // Que no corte a quien ya esté en otro juego.
 			setVisible(true);
 		}
 

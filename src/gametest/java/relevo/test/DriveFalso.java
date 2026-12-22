@@ -37,6 +37,10 @@ public final class DriveFalso {
 	/** Una de cada tantas peticiones falla. 0 = ninguna. */
 	volatile int fallaCada;
 	volatile boolean lleno, caido;
+	/** El siguiente archivo se crea, pero la respuesta se pierde por el camino. */
+	volatile boolean pierdeRespuesta;
+	/** Cuántos archivos del mundo caben. */
+	volatile long caben = Long.MAX_VALUE;
 	private volatile String token = "token-0";
 	final int puerto;
 
@@ -87,6 +91,11 @@ public final class DriveFalso {
 			return; // Corta la conexión sin responder.
 		}
 
+		if (ruta.equals("/ip")) {
+			responder(peticion, 200, "127.0.0.1\n");
+			return;
+		}
+
 		if (ruta.equals("/token")) {
 			Map<String, String> datos = consulta(new String(cuerpo, StandardCharsets.UTF_8));
 
@@ -123,7 +132,7 @@ public final class DriveFalso {
 			subidos.incrementAndGet();
 			responder(peticion, 200, "{\"id\":\"" + id + "\",\"sha256Checksum\":\"" + sha(cuerpo) + "\"}");
 		} else if (ruta.equals("/upload/drive/v3/files") && metodo.equals("POST")) {
-			if (lleno) {
+			if (lleno || deMundo() >= caben) {
 				responder(peticion, 403, "{\"error\":{\"errors\":[{\"reason\":\"storageQuotaExceeded\"}]}}");
 				return;
 			}
@@ -133,9 +142,28 @@ public final class DriveFalso {
 			peticion.getResponseHeaders().add("Location", "http://127.0.0.1:" + puerto + "/sesion/" + nuevo);
 			responder(peticion, 200, "");
 		} else if (ruta.equals("/drive/v3/files") && metodo.equals("POST")) {
-			String nuevo = "id" + contador.incrementAndGet();
-			archivos.put(nuevo, nuevo(cuerpo));
+			JsonObject datos = JsonParser.parseString(new String(cuerpo, StandardCharsets.UTF_8)).getAsJsonObject();
+			String nuevo = datos.has("id") ? datos.get("id").getAsString() : "id" + contador.incrementAndGet();
+
+			if (archivos.putIfAbsent(nuevo, nuevo(cuerpo)) != null) {
+				responder(peticion, 409, "{\"error\":{\"errors\":[{\"reason\":\"fileIdInUse\"}]}}");
+				return;
+			} else if (pierdeRespuesta) {
+				pierdeRespuesta = false;
+				return;
+			}
+
 			responder(peticion, 200, "{\"id\":\"" + nuevo + "\"}");
+		} else if (id.equals("generateIds")) {
+			JsonArray ids = new JsonArray();
+
+			for (int i = Integer.parseInt(consulta.get("count")); i > 0; i--) {
+				ids.add("id" + contador.incrementAndGet());
+			}
+
+			JsonObject respuesta = new JsonObject();
+			respuesta.add("ids", ids);
+			responder(peticion, 200, respuesta.toString());
 		} else if (ruta.equals("/drive/v3/files")) {
 			listar(peticion, consulta);
 		} else if (!archivos.containsKey(id)) {
@@ -152,7 +180,7 @@ public final class DriveFalso {
 			peticion.sendResponseHeaders(200, datos.length == 0 ? -1 : datos.length);
 			peticion.getResponseBody().write(datos);
 		} else {
-			responder(peticion, 200, "{\"modifiedTime\":\"" + archivos.get(id).fecha + "\"}");
+			responder(peticion, 200, "{\"name\":\"" + archivos.get(id).nombre + "\",\"modifiedTime\":\"" + archivos.get(id).fecha + "\"}");
 		}
 	}
 

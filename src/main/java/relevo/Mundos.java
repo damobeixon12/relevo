@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,8 +29,10 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.progress.LoggerChunkProgressListener;
 import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.BiomeManager;
@@ -57,6 +61,9 @@ public final class Mundos {
 	private static final Map<ResourceLocation, Datos> DATOS = new ConcurrentHashMap<>();
 	/** Carpetas que no se han podido abrir, y por qué. */
 	private static final Map<String, String> FALLOS = new TreeMap<>();
+
+	/** Mundos que se están borrando: hasta que Minecraft suelta sus chunks no se pueden cerrar. Con el tick en el que ya no se espera más. */
+	private static final Map<ResourceKey<Level>, Integer> BORRANDO = new HashMap<>();
 
 	public enum Tipo {
 		NORMAL, PLANO, VACIO
@@ -97,7 +104,7 @@ public final class Mundos {
 	}
 
 	static List<String> nombres(MinecraftServer server) {
-		return server.levelKeys().stream().filter(Mundos::aparte).map(clave -> clave.location().getPath()).sorted().toList();
+		return server.levelKeys().stream().filter(Mundos::aparte).filter(clave -> !BORRANDO.containsKey(clave)).map(clave -> clave.location().getPath()).sorted().toList();
 	}
 
 	static Map<String, String> fallos() {
@@ -112,6 +119,7 @@ public final class Mundos {
 	public static void cargar(MinecraftServer server) {
 		DATOS.clear();
 		FALLOS.clear();
+		BORRANDO.clear();
 		DATOS.put(Relevo.CREATIVO_ID, new Datos(null, 0, GameType.CREATIVE, BlockPos.ZERO));
 		List<Path> puestos;
 
@@ -227,6 +235,73 @@ public final class Mundos {
 		NbtIo.writeCompressed(raiz, mundo.resolve("level.dat"));
 		abrir(server, id, leer(server, mundo));
 		return id;
+	}
+
+	/** Saca a todos y lo quita. Sus archivos se borran en cuanto Minecraft los suelta, unos segundos después. */
+	static void borrar(MinecraftServer server, String id) throws IOException {
+		ServerLevel level = server.getLevel(clave(id));
+
+		if (level == null || !nombres(server).contains(id) || clave(id).equals(Relevo.CREATIVO)) {
+			throw new IOException("ese mundo no se puede borrar.");
+		}
+
+		for (ServerPlayer player : level.players()) {
+			if (!player.isAlive()) {
+				throw new IOException(player.getGameProfile().getName() + " está dentro y tiene que reaparecer primero.");
+			}
+		}
+
+		sacar(level);
+		server.getPlayerList().getPlayers().forEach(player -> Perfiles.olvidar(player, id));
+
+		for (long chunk : level.getForcedChunks().toLongArray()) {
+			level.setChunkForced(ChunkPos.getX(chunk), ChunkPos.getZ(chunk), false);
+		}
+
+		BORRANDO.put(level.dimension(), server.getTickCount() + 600);
+	}
+
+	private static void sacar(ServerLevel level) {
+		List.copyOf(level.players()).forEach(player -> Perfiles.viajar(player, Perfiles.SURVIVAL));
+	}
+
+	/** Al final de cada tick, que es cuando se puede quitar un nivel. */
+	static void tick(MinecraftServer server) {
+		for (ResourceKey<Level> clave : List.copyOf(BORRANDO.keySet())) {
+			ServerLevel level = server.getLevel(clave);
+			sacar(level); // Por si alguien se ha teletransportado dentro.
+
+			if (level.players().isEmpty() && (!level.getChunkSource().chunkMap.hasWork() || server.getTickCount() > BORRANDO.get(clave))) {
+				((MinecraftServerAccessor) server).relevo$niveles().remove(clave);
+				ServerWorldEvents.UNLOAD.invoker().onWorldUnload(server, level);
+
+				try {
+					level.close();
+				} catch (IOException e) {
+					LOG.error("Al cerrar el mundo {}", clave.location(), e);
+				}
+
+				BORRANDO.remove(clave);
+				DATOS.remove(clave.location());
+				borrarCarpeta(server, clave);
+			}
+		}
+	}
+
+	/** Si se cierra la partida antes de tiempo, se termina aquí. */
+	static void alCerrar(MinecraftServer server) {
+		BORRANDO.keySet().forEach(clave -> borrarCarpeta(server, clave));
+		BORRANDO.clear();
+	}
+
+	private static void borrarCarpeta(MinecraftServer server, ResourceKey<Level> clave) {
+		try (Stream<Path> todo = Files.walk(carpeta(server).resolve(clave.location().getPath()))) {
+			for (Path archivo : (Iterable<Path>) todo.sorted(Comparator.reverseOrder())::iterator) {
+				Files.delete(archivo);
+			}
+		} catch (IOException e) {
+			LOG.error("No se ha podido borrar entero el mundo {}", clave.location(), e);
+		}
 	}
 
 	private static LevelStem stem(MinecraftServer server, Tipo tipo) {

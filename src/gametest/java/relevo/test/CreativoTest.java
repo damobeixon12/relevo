@@ -8,6 +8,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
@@ -18,12 +19,14 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Portal;
 import net.minecraft.world.phys.Vec3;
 
 import relevo.Relevo;
+import relevo.test.mixin.ChunkMapInvoker;
 
 public class CreativoTest implements FabricGameTest {
 	static ServerPlayer survival(GameTestHelper t) {
@@ -185,6 +188,37 @@ public class CreativoTest implements FabricGameTest {
 		t.assertTrue(p.getAdvancements().award(logro, criterio), "en survival los logros deben funcionar");
 		igual(t, p.getStats().getValue(Stats.CUSTOM.get(Stats.JUMP)), 10, "saltos en survival");
 		terminar(t, p);
+	}
+
+	/** Un chunk que se está generando mientras se descarga dejaba a Minecraft dando vueltas para siempre al cerrar. */
+	@GameTest(template = EMPTY_STRUCTURE)
+	public void descargarUnChunkOcupadoNoCuelga(GameTestHelper t) {
+		ServerLevel creativo = t.getLevel().getServer().getLevel(Relevo.CREATIVO);
+		creativo.setChunkForced(200, 200, true);
+
+		t.runAfterDelay(40, () -> {
+			ChunkMapInvoker mapa = (ChunkMapInvoker) creativo.getChunkSource().chunkMap;
+			long pos = ChunkPos.asLong(200, 200);
+			ChunkHolder chunk = mapa.relevo$chunk(pos);
+			chunk.increaseGenerationRefCount();
+			mapa.relevo$descargar(pos, chunk);
+			int[] vueltas = {0};
+
+			try {
+				creativo.getChunkSource().tick(() -> {
+					if (++vueltas[0] > 100_000) {
+						throw new IllegalStateException("se ha quedado dando vueltas");
+					}
+
+					return true;
+				}, false);
+			} finally {
+				chunk.decreaseGenerationRefCount();
+				creativo.setChunkForced(200, 200, false);
+			}
+
+			t.succeed();
+		});
 	}
 
 	@GameTest(template = EMPTY_STRUCTURE)

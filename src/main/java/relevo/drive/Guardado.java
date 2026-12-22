@@ -27,6 +27,8 @@ public final class Guardado {
 		/** Ruta absoluta del mundo en este PC. */
 		public String mundo;
 		public String jugador = "?";
+		/** Puerto que este PC tiene abierto en el router, para entrar directo cuando sea el host. 0 = ninguno: solo e4mc. */
+		public int puerto;
 		public String equipo = UUID.randomUUID().toString();
 
 		public boolean conectada() {
@@ -77,7 +79,7 @@ public final class Guardado {
 
 	/** Este PC deja de usar el mundo compartido. El mundo y lo de Drive no se tocan. */
 	public static void olvidar() throws IOException {
-		for (String nombre : new String[] {"cuenta.json", "local.json", Almacen.PUBLICADO, Almacen.ANTERIOR, Almacen.REPLICA}) {
+		for (String nombre : new String[] {"cuenta.json", "local.json", Almacen.PUBLICADO, Almacen.REPLICA}) {
 			Files.deleteIfExists(DIR.resolve(nombre));
 		}
 	}

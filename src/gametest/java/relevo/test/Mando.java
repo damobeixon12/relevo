@@ -11,7 +11,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,6 +77,8 @@ public final class Mando implements ClientModInitializer {
 		case "soltar" -> minecraft.setScreen(null);
 		case "foto" -> Screenshot.grab(minecraft.gameDirectory, resto + ".png", minecraft.getMainRenderTarget(), mensaje -> { });
 		case "abrir" -> minecraft.createWorldOpenFlows().openWorld(resto, () -> LOG.info("cancelado"));
+		case "entrar" -> ConnectScreen.startConnecting(new TitleScreen(), minecraft, ServerAddress.parseString(resto),
+				new ServerData("prueba", resto, ServerData.Type.OTHER), false, null);
 		case "altf4" -> minecraft.stop();
 		case "apagar" -> Runtime.getRuntime().halt(1);
 		default -> LOG.error("¿?");

@@ -19,6 +19,7 @@ import java.util.function.BooleanSupplier;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.Util;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,6 +48,13 @@ public final class Emisor {
 	private static final long VENTANA = 128 * 1024, VENTANA_RELEVO = 4 << 20;
 	private static final long SIN_AVANCE = 60_000;
 
+	/** Con el puerto abierto a internet puede llegar cualquiera: lo que se espera a que demuestre que está invitado. */
+	private static final long SIN_PRUEBA = 10_000;
+
+	/** {@code listo}: tiene una copia entera en su PC y puede seguir con la partida. */
+	public record Amigo(String nombre, boolean listo) {
+	}
+
 	/** La partida compartida que está hosteando este PC, si la hay. */
 	public static volatile Emisor actual;
 
@@ -56,6 +64,10 @@ public final class Emisor {
 	private final String sesion;
 	private final BooleanSupplier callar;
 	private final Map<ServerGamePacketListenerImpl, Invitado> invitados = new LinkedHashMap<>();
+	private final Map<ServerGamePacketListenerImpl, Long> sinPrueba = new LinkedHashMap<>();
+	public volatile List<Amigo> amigos = List.of();
+	/** A quién se le pasa la partida al cerrar. Nulo = al primero que esté listo. */
+	public volatile String elegido;
 	private CompletableFuture<Void> foto;
 	private long siguienteFoto;
 	private volatile String oferta;
@@ -117,11 +129,28 @@ public final class Emisor {
 		return emisor == null ? null : emisor.mensaje;
 	}
 
+	/** Ha entrado alguien. Solo se le exige la prueba si este PC tiene un puerto abierto: por e4mc hace falta saber la dirección. */
+	public void entra(ServerPlayer player) {
+		if (cuenta.puerto > 0 && !esElHost(player)) {
+			sinPrueba.put(player.connection, Util.getMillis() + SIN_PRUEBA);
+		}
+	}
+
+	private boolean esElHost(ServerPlayer player) {
+		return server.isSingleplayerOwner(player.getGameProfile());
+	}
+
+	/** Aún no se sabe si está invitado: no puede tocar nada. */
+	public boolean esDesconocido(ServerGamePacketListenerImpl conexion) {
+		return sinPrueba.containsKey(conexion);
+	}
+
 	public void recibir(ServerPlayer player, Mensaje recibido) {
 		if (recibido.tipo() == Tipo.HOLA) {
 			if (recibido.texto().equals(Nube.prueba(cuenta))) {
 				Invitado nuevo = new Invitado(player.connection);
 				invitados.put(player.connection, nuevo);
+				sinPrueba.remove(player.connection);
 				nuevo.enviar(Mensaje.de(Tipo.APTO, sesion));
 			}
 
@@ -170,6 +199,17 @@ public final class Emisor {
 
 			invitado.soltarArchivo();
 			return true;
+		});
+		amigos = invitados.values().stream().map(invitado -> new Amigo(invitado.nombre(), invitado.sirve() && invitado.completo != null)).toList();
+
+		// Copia: echar a alguien puede avisar aquí mismo de que se ha ido.
+		List.copyOf(sinPrueba.entrySet()).forEach(entrada -> {
+			if (!entrada.getKey().isAcceptingMessages()) {
+				sinPrueba.remove(entrada.getKey());
+			} else if (Util.getMillis() > entrada.getValue()) {
+				sinPrueba.remove(entrada.getKey());
+				entrada.getKey().disconnect(Component.literal("Este mundo es privado. Pide a tu amigo un código de invitación del mod Relevo."));
+			}
 		});
 
 		if (foto != null && foto.isDone()) {
@@ -317,26 +357,27 @@ public final class Emisor {
 				return ultima.isDone();
 			});
 			ultima.join();
-			List<Invitado> candidatos = new ArrayList<>(invitados.values().stream().filter(Invitado::sirve).toList());
+			List<Invitado> candidatos = new ArrayList<>(invitados.values().stream().filter(Invitado::sirve)
+					.filter(invitado -> elegido == null || elegido.equals(invitado.nombre())).toList());
 			candidatos.forEach(this::ofrecer);
 
 			while (true) {
 				esperar(candidatos, () -> candidatos.stream().anyMatch(i -> oferta.equals(i.completo)));
-				Invitado elegido = candidatos.stream().filter(i -> i.sirve() && oferta.equals(i.completo)).findFirst().orElse(null);
+				Invitado siguiente = candidatos.stream().filter(i -> i.sirve() && oferta.equals(i.completo)).findFirst().orElse(null);
 
-				if (elegido == null || !callar.getAsBoolean()) {
+				if (siguiente == null || !callar.getAsBoolean()) {
 					return false;
 				}
 
-				elegido.enviar(Mensaje.de(Tipo.TOMA, oferta));
-				esperar(List.of(elegido), () -> elegido.tomado);
+				siguiente.enviar(Mensaje.de(Tipo.TOMA, oferta));
+				esperar(List.of(siguiente), () -> siguiente.tomado);
 
-				if (elegido.tomado) {
-					LOG.info("{} sigue con la partida", elegido.nombre());
+				if (siguiente.tomado) {
+					LOG.info("{} sigue con la partida", siguiente.nombre());
 					return true;
 				}
 
-				candidatos.remove(elegido);
+				candidatos.remove(siguiente);
 			}
 		} catch (RuntimeException e) {
 			LOG.error("No se ha podido ceder la partida", e);

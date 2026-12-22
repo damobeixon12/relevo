@@ -126,6 +126,53 @@ public class MundosTest implements FabricGameTest {
 		terminar(t, vuelve);
 	}
 
+	/** Al borrarlo salen los de dentro, desaparece del disco y otro con el mismo nombre empieza de cero. */
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 500)
+	public void borrarUnMundo(GameTestHelper t) {
+		ServerPlayer p = survival(t);
+		MinecraftServer server = p.server;
+		p.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
+		comando(p, "cr viejo plano");
+
+		t.runAfterDelay(5, () -> {
+			comando(p, "sv viejo");
+			p.getInventory().setItem(0, new ItemStack(Items.BEACON, 9));
+			nivel(server, "viejo").setChunkForced(50, 50, true);
+			comando(p, "borrar viejo seguro"); // No es el host.
+		});
+		t.runAfterDelay(10, () -> {
+			igual(t, donde(p), "viejo", "mundo tras borrarlo sin permiso");
+			mandar(p, "borrar creativo seguro");
+			mandar(p, "borrar viejo");
+		});
+		t.runAfterDelay(15, () -> {
+			igual(t, donde(p), "viejo", "mundo antes de confirmar");
+			mandar(p, "borrar viejo seguro");
+		});
+		t.runAfterDelay(20, () -> {
+			igual(t, donde(p), "overworld", "dónde aparece");
+			lleva(t, p, Items.DIAMOND, 7);
+			lleva(t, p, Items.BEACON, 0);
+		});
+		t.startSequence().thenIdle(25).thenWaitUntil(() -> {
+			t.assertTrue(nivel(server, "viejo") == null, "el mundo sigue abierto");
+			t.assertFalse(Files.exists(carpeta(server).resolve("viejo")), "la carpeta sigue ahí");
+		}).thenExecute(() -> {
+			t.assertTrue(nivel(server, "creativo") != null, "se ha borrado el creativo");
+			comando(p, "cr viejo plano");
+		}).thenIdle(5).thenExecute(() -> {
+			comando(p, "sv viejo");
+			igual(t, donde(p), "viejo", "mundo nuevo con el mismo nombre");
+			lleva(t, p, Items.BEACON, 0);
+			p.server.getPlayerList().remove(p);
+		}).thenSucceed();
+	}
+
+	/** Como administrador. */
+	private static void mandar(ServerPlayer p, String comando) {
+		p.server.getCommands().performPrefixedCommand(p.createCommandSourceStack().withPermission(4), comando);
+	}
+
 	/** Un mundo copiado a la carpeta, con nombre de persona y no de Minecraft. */
 	@GameTest(template = EMPTY_STRUCTURE, batch = "carpeta")
 	public void detectaLosMundosPuestosAMano(GameTestHelper t) {

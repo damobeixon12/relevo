@@ -11,6 +11,8 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -33,7 +35,7 @@ public class Relevo implements ModInitializer {
 	public static final ResourceLocation CREATIVO_ID = ResourceLocation.fromNamespaceAndPath("relevo", "creativo");
 	public static final ResourceKey<Level> CREATIVO = ResourceKey.create(Registries.DIMENSION, CREATIVO_ID);
 
-	private static final String MUNDO = "mundo";
+	private static final String MUNDO = "mundo", SEGURO = "seguro";
 
 	@Override
 	public void onInitialize() {
@@ -55,7 +57,15 @@ public class Relevo implements ModInitializer {
 			}
 
 			dispatcher.register(Commands.literal("cr").then(crear));
+			dispatcher.register(Commands.literal("borrar").then(Commands.argument(MUNDO, StringArgumentType.word())
+					.suggests((context, builder) -> SharedSuggestionProvider.suggest(
+							Mundos.nombres(context.getSource().getServer()).stream().filter(mundo -> !mundo.equals(CREATIVO_ID.getPath())), builder))
+					.executes(context -> borrar(context, false))
+					.then(Commands.literal(SEGURO).executes(context -> borrar(context, true)))));
 		});
+
+		ServerTickEvents.END_SERVER_TICK.register(Mundos::tick);
+		ServerLifecycleEvents.SERVER_STOPPED.register(Mundos::alCerrar);
 
 		// Un mundo abierto a LAN fuerza su modo de juego a todo el que entra, también a quien se quedó en un mundo aparte.
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
@@ -87,8 +97,38 @@ public class Relevo implements ModInitializer {
 	}
 
 	private static Component enlace(String mundo) {
-		return Component.literal("[" + mundo + "]").withStyle(estilo -> estilo.withColor(ChatFormatting.GREEN)
-				.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/sv " + mundo)));
+		return clic("[" + mundo + "]", ChatFormatting.GREEN, "/sv " + mundo);
+	}
+
+	private static Component clic(String texto, ChatFormatting color, String comando) {
+		return Component.literal(texto).withStyle(estilo -> estilo.withColor(color).withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, comando)));
+	}
+
+	/** Solo el host o quien sea administrador: no se puede deshacer. */
+	private static int borrar(CommandContext<CommandSourceStack> context, boolean seguro) throws CommandSyntaxException {
+		CommandSourceStack quien = context.getSource();
+		ServerPlayer player = quien.getPlayerOrException();
+		MinecraftServer server = quien.getServer();
+		String mundo = StringArgumentType.getString(context, MUNDO).toLowerCase(Locale.ROOT);
+
+		if (!server.isSingleplayerOwner(player.getGameProfile()) && !quien.hasPermission(2)) {
+			quien.sendFailure(Component.literal("Solo puede borrar mundos quien tiene abierta la partida."));
+			return 0;
+		} else if (!seguro) {
+			quien.sendSuccess(() -> Component.literal("Se borrará " + mundo + " para todos, con sus construcciones y lo que guardéis dentro. No se puede deshacer. ")
+					.append(clic("[Sí, borrar " + mundo + "]", ChatFormatting.RED, "/borrar " + mundo + " " + SEGURO)), false);
+			return 1;
+		}
+
+		server.tell(new TickTask(server.getTickCount(), () -> {
+			try {
+				Mundos.borrar(server, mundo);
+				quien.sendSuccess(() -> Component.literal("Mundo " + mundo + " borrado."), true);
+			} catch (IOException e) {
+				quien.sendFailure(Component.literal("No se puede borrar: " + e.getMessage()));
+			}
+		}));
+		return 1;
 	}
 
 	private static int crear(CommandContext<CommandSourceStack> context, Tipo tipo) throws CommandSyntaxException {

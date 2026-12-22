@@ -53,7 +53,7 @@ public final class Proceso {
 
 		List<String> orden = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:+UseSerialGC", "-Dstdout.encoding=UTF-8", "-cp", clases()));
 
-		for (String propiedad : new String[] {"relevo.dir", "relevo.api", "relevo.token", "relevo.latido", "relevo.caduca"}) {
+		for (String propiedad : new String[] {"relevo.dir", "relevo.api", "relevo.token", "relevo.ip", "relevo.latido", "relevo.caduca"}) {
 			if (System.getProperty(propiedad) != null) {
 				orden.add("-D" + propiedad + "=" + System.getProperty(propiedad));
 			}

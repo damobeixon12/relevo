@@ -7,6 +7,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +15,9 @@ import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
 import java.util.stream.Stream;
 
 import relevo.cliente.InvitacionTest;
@@ -46,6 +50,9 @@ public final class DriveTest {
 		RegionTest.probar();
 		raiz = Files.createTempDirectory("relevo-test");
 		drive = new DriveFalso(0);
+		System.setProperty("relevo.api", "http://127.0.0.1:" + drive.puerto);
+		System.setProperty("relevo.token", "http://127.0.0.1:" + drive.puerto + "/token");
+		turnos();
 		Path a = raiz.resolve("a/saves/mundo"), b = raiz.resolve("b/saves/mundo");
 
 		// El dueño prepara el mundo y lo sube entero por primera vez, con errores de Google por medio.
@@ -70,6 +77,7 @@ public final class DriveTest {
 		drive.caducarToken();
 		pc("b", "abrir");
 		mismoMundo(a, b);
+		String primera = huellas(a);
 
 		// Juega, borra un archivo y añade otro: solo sube lo cambiado, en una sola copia.
 		drive.subidos.set(0);
@@ -78,7 +86,7 @@ public final class DriveTest {
 		Files.delete(b.resolve("playerdata/ñandú.dat"));
 		ayudante("b", "s2", null, 0); // Sin orden: como un crasheo o Alt+F4.
 		igual(drive.subidos.get(), 2, "archivos subidos en la segunda copia");
-		igual(drive.deMundo(), 4L, "archivos en Drive tras borrar los viejos");
+		igual(drive.deMundo(), 5L, "archivos en Drive, con los de la copia anterior");
 
 		// El dueño abre su mundo y lo tiene al día.
 		pc("a", "abrir");
@@ -138,8 +146,37 @@ public final class DriveTest {
 		pc("a", "abrir"); // Y no parece cambiado por fuera.
 		pc("b", "abrir");
 
+		// Se vuelve a la copia más vieja y luego a la que había justo antes.
+		String ultima = huellas(b);
+		igual(copias(), 6L, "copias anteriores en Drive");
+		pc("a", "volver", "5");
+		ayudante("a", "v1", "fin", 0);
+		pc("b", "abrir");
+		igual(huellas(b), primera, "mundo al volver a la primera copia");
+		pc("a", "volver", "0");
+		ayudante("a", "v2", "fin", 0);
+		pc("b", "abrir");
+		igual(huellas(b), ultima, "mundo al arrepentirse");
+		igual(copias(), 7L, "copias tras pasar del máximo");
+		pc("b", "completas", "7");
+
+		// Una copia que se quedó a medias no estorba.
+		drive.porNombre("copia-8").datos = new byte[0];
+		pc("b", "completas", "6");
+
+		// Si no cabe, se sacrifican las copias viejas y no el mundo de ahora.
+		drive.caben = drive.deMundo();
+		escribir(b, "region/r.8.8.mca", azar, 5000);
+		String nueva = huellas(b);
+		ayudante("b", "c1", "fin", 0);
+		drive.caben = Long.MAX_VALUE;
+		igual(copias() < 7, true, "se han borrado copias viejas para hacer sitio");
+		pc("a", "abrir");
+		igual(huellas(a), nueva, "mundo subido con Drive casi lleno");
+
 		// Drive lleno: avisa, no estropea la versión buena y luego se recupera.
 		String antes = new String(drive.porNombre("mundo.json").datos, StandardCharsets.UTF_8);
+		pc("b", "abrir");
 		escribir(b, "region/r.9.9.mca", azar, 5000);
 		drive.lleno = true;
 		ayudante("b", "s7", "fin", 1);
@@ -153,6 +190,71 @@ public final class DriveTest {
 
 		System.out.println("DriveTest: todo bien");
 		System.exit(0);
+	}
+
+	/** Varios PCs pulsan Jugar a la vez: solo puede entrar uno. */
+	private static void turnos() throws Exception {
+		List<Nube> pcs = new ArrayList<>();
+		Cuenta cuenta = null;
+
+		for (int i = 0; i < 4; i++) {
+			Cuenta otra = cuenta == null ? new Cuenta() : Guardado.GSON.fromJson(Guardado.GSON.toJson(cuenta), Cuenta.class);
+			otra.clienteId = "cliente";
+			otra.clienteSecreto = "secreto";
+			otra.refresco = "refresco";
+			otra.equipo = "pc" + i;
+			pcs.add(new Nube(otra));
+
+			if (cuenta == null) {
+				cuenta = otra;
+				pcs.get(0).crear("turnos");
+			}
+		}
+
+		igual(pcs.get(0).tomar("primera"), true, "la primera vez, sin turnos");
+		pcs.get(0).avisar(Nube.Fase.LIBRE, "primera", null, null);
+		ExecutorService hilos = Executors.newFixedThreadPool(pcs.size());
+
+		for (int ronda = 0; ronda < 25; ronda++) {
+			String sesion = "r" + ronda + "-";
+			List<Future<Boolean>> intentos = new ArrayList<>();
+			drive.pierdeRespuesta = ronda % 5 == 0;
+
+			for (int i = 0; i < pcs.size(); i++) {
+				int pc = i;
+				intentos.add(hilos.submit(() -> pcs.get(pc).tomar(sesion + pc)));
+			}
+
+			int ganador = -1, ganadores = 0;
+
+			for (int i = 0; i < pcs.size(); i++) {
+				if (intentos.get(i).get()) {
+					ganador = i;
+					ganadores++;
+				}
+			}
+
+			if (ganadores != 1) {
+				throw new AssertionError("ronda " + ronda + ": han entrado " + ganadores);
+			}
+
+			igual(pcs.get(0).estado().sesion, sesion + ganador, "quién tiene el mundo");
+			pcs.get(ganador).avisar(Nube.Fase.LIBRE, sesion + ganador, null, null);
+		}
+
+		// Un PC coge el turno y se apaga antes de decirlo: al rato se puede seguir.
+		DriveFalso.Archivo roto = new DriveFalso.Archivo();
+		roto.nombre = "turno-roto";
+		drive.archivos.put(pcs.get(0).estado().turnos.get(0), roto);
+		igual(pcs.get(1).tomar("pronto"), false, "turno recién cogido por otro");
+		roto.fecha = Instant.now().minusSeconds(500);
+		igual(pcs.get(1).tomar("tarde"), true, "turno abandonado");
+		hilos.shutdown();
+		drive.archivos.clear();
+	}
+
+	private static long copias() {
+		return drive.archivos.values().stream().filter(archivo -> archivo.nombre.startsWith("copia-")).count();
 	}
 
 	/** Lo que pasa dentro de cada PC. */
@@ -203,6 +305,17 @@ public final class DriveTest {
 			local.pendiente = false;
 			local.guardar();
 		}
+		case "completas" -> igual(nube.copias().size(), Integer.parseInt(args[2]), "copias a las que se puede volver");
+		case "volver" -> {
+			Manifiesto previa = nube.copias().get(Integer.parseInt(args[2]));
+			nube.bajar(previa, 4, (x, y) -> { });
+			previa.version = nube.manifiesto().version;
+			Almacen.guardar(Almacen.REPLICA, previa);
+			local.version = previa.version;
+			local.asumir = true;
+			local.pendiente = false;
+			local.guardar();
+		}
 		case "trampa" -> {
 			Manifiesto trampa = Almacen.leer(Almacen.PUBLICADO);
 			trampa.archivos.put("../fuera.txt", trampa.archivos.get("level.dat"));
@@ -237,14 +350,16 @@ public final class DriveTest {
 	}
 
 	private static Process java(String pc, String clase, String... args) throws IOException {
-		List<String> orden = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp", System.getProperty("java.class.path"),
+		List<String> orden = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Djava.awt.headless=true", "-cp", System.getProperty("java.class.path"),
 				"-Drelevo.dir=" + raiz.resolve(pc), "-Drelevo.api=http://127.0.0.1:" + drive.puerto, "-Drelevo.token=http://127.0.0.1:" + drive.puerto + "/token", clase));
 		orden.addAll(List.of(args));
 		return new ProcessBuilder(orden).redirectError(ProcessBuilder.Redirect.INHERIT).redirectOutput(ProcessBuilder.Redirect.INHERIT).start();
 	}
 
-	private static void pc(String pc, String accion) throws Exception {
-		terminar(java(pc, DriveTest.class.getName(), accion, raiz.resolve(pc).resolve("saves").toString()), 0, pc + " " + accion);
+	private static void pc(String pc, String accion, String... mas) throws Exception {
+		List<String> args = new ArrayList<>(List.of(accion, raiz.resolve(pc).resolve("saves").toString()));
+		args.addAll(List.of(mas));
+		terminar(java(pc, DriveTest.class.getName(), args.toArray(String[]::new)), 0, pc + " " + String.join(" ", args.get(0), String.join(" ", mas)));
 	}
 
 	/** Con {@code orden} nula se corta la entrada, como cuando Minecraft desaparece. */

@@ -1,6 +1,8 @@
 package relevo.cliente;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -15,6 +17,7 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -65,6 +68,8 @@ public final class Partida implements ClientModInitializer {
 	private static volatile boolean permitido;
 	private static volatile boolean cedida;
 	private static volatile boolean ensenarBackup;
+	/** Le estamos pasando la partida a un amigo para seguir jugando en su PC. */
+	private static volatile boolean pasando;
 
 	@Override
 	public void onInitializeClient() {
@@ -88,6 +93,12 @@ public final class Partida implements ClientModInitializer {
 				sesion = null;
 				Proceso.orden(cedida ? "relevado" : "fin");
 				ensenarBackup = true;
+			}
+		});
+
+		ServerPlayConnectionEvents.JOIN.register((conexion, envio, server) -> {
+			if (Emisor.actual != null) {
+				Emisor.actual.entra(conexion.player);
 			}
 		});
 
@@ -139,20 +150,24 @@ public final class Partida implements ClientModInitializer {
 		if (pantalla instanceof TitleScreen) {
 			if (ensenarBackup) {
 				ensenarBackup = false;
-				minecraft.tell(() -> minecraft.setScreen(new PantallaMundo(pantalla, false)));
+				boolean volver = pasando && cedida;
+				pasando = false;
+				minecraft.tell(() -> minecraft.setScreen(new PantallaMundo(pantalla, volver)));
 			}
 
 			Screens.getButtons(pantalla).add(Button.builder(Component.literal("Mundo compartido"),
 					boton -> minecraft.setScreen(new PantallaMundo(pantalla, false))).bounds(ancho / 2 + 104, pantalla.height / 4 + 48, 110, 20).build());
 		} else if (pantalla instanceof PauseScreen && Emisor.actual != null && minecraft.getSingleplayerServer() != null) {
+			Screens.getButtons(pantalla).add(Button.builder(Component.literal("Pasar la partida…"),
+					boton -> minecraft.setScreen(new PantallaAmigos(pantalla))).bounds(ancho / 2 + 2, 8, 150, 20).build());
 			cuentaLista(cuenta -> Screens.getButtons(pantalla).add(Button.builder(Component.literal("Invitar a un amigo"), boton -> {
 				try {
 					minecraft.keyboardHandler.setClipboard(Invitacion.codigo(cuenta));
-					boton.setMessage(Component.literal("Código copiado. ¡Es secreto!"));
+					boton.setMessage(Component.literal("Copiado. ¡Es secreto!"));
 				} catch (IOException e) {
 					LOG.error("No se puede crear el código", e);
 				}
-			}).bounds(ancho / 2 - 102, 8, 204, 20).build()));
+			}).bounds(ancho / 2 - 152, 8, 150, 20).build()));
 		} else if (pantalla instanceof GenericMessageScreen || pantalla instanceof ProgressScreen) {
 			// Mientras se cierra el mundo, explica por qué tarda.
 			ScreenEvents.afterRender(pantalla).register((actual, dibujo, x, y, parcial) -> {
@@ -180,11 +195,24 @@ public final class Partida implements ClientModInitializer {
 			return;
 		}
 
+		boolean prueba = Boolean.getBoolean("relevo.prueba");
+
+		boolean trucos = server.getWorldData().isAllowCommands();
+		int[] fijo = {0};
+		cuentaLista(cuenta -> fijo[0] = cuenta.puerto);
+
+		// Si otro programa ya usa el puerto del router, se sigue como siempre y se entra por e4mc.
+		if (fijo[0] > 0 && server.publishServer(null, trucos, fijo[0])) {
+			server.setUsesAuthentication(!prueba);
+			Proceso.orden("puerto " + fijo[0]);
+			return;
+		}
+
 		int puerto = HttpUtil.getAvailablePort();
 
-		if (server.publishServer(null, server.getWorldData().isAllowCommands(), puerto)) {
+		if (server.publishServer(null, trucos, puerto)) {
 			// Solo en las pruebas. En una partida normal la dirección la da e4mc.
-			if (Boolean.getBoolean("relevo.prueba")) {
+			if (prueba) {
 				server.setUsesAuthentication(false);
 				direccion("127.0.0.1:" + puerto);
 			}
@@ -207,7 +235,38 @@ public final class Partida implements ClientModInitializer {
 		}
 	}
 
+	/** Cierra el mundo aquí para que lo abra ese amigo, y luego se vuelve a entrar con él. */
+	static void pasar(String amigo) {
+		Minecraft minecraft = Minecraft.getInstance();
+
+		if (Emisor.actual == null || minecraft.level == null) {
+			return;
+		}
+
+		Emisor.actual.elegido = amigo;
+		pasando = true;
+		minecraft.level.disconnect();
+		minecraft.disconnect(new GenericMessageScreen(Component.literal("Pasando la partida…")));
+		minecraft.setScreen(new TitleScreen());
+	}
+
 	// ---- Unirse ----
+
+	/** Por dónde entrar: directo a su PC si se puede y, si no, por e4mc. Nulo si aún no hay por dónde. Tarda: no llamar desde el hilo del juego. */
+	static String entrada(Estado estado) {
+		if (estado.directa != null) {
+			ServerAddress directa = ServerAddress.parseString(estado.directa);
+
+			try (Socket prueba = new Socket()) {
+				prueba.connect(new InetSocketAddress(directa.getHost(), directa.getPort()), 3000);
+				return estado.directa;
+			} catch (IOException e) {
+				LOG.info("No se llega directo al PC de {}: se usa e4mc", estado.jugador);
+			}
+		}
+
+		return estado.direccion;
+	}
 
 	private static void recibir(Mensaje mensaje) {
 		if (mensaje.tipo() == Tipo.APTO) {
@@ -231,11 +290,11 @@ public final class Partida implements ClientModInitializer {
 		}
 	}
 
-	static void unirse(Estado estado) {
+	static void unirse(String direccion) {
 		Minecraft minecraft = Minecraft.getInstance();
 		Receptor.actual = null;
-		ConnectScreen.startConnecting(new PantallaMundo(new TitleScreen(), false), minecraft, ServerAddress.parseString(estado.direccion),
-				new ServerData("Mundo compartido", estado.direccion, ServerData.Type.OTHER), false, null);
+		ConnectScreen.startConnecting(new PantallaMundo(new TitleScreen(), false), minecraft, ServerAddress.parseString(direccion),
+				new ServerData("Mundo compartido", direccion, ServerData.Type.OTHER), false, null);
 	}
 
 	/** Al cortarse la conexión con el host: qué pantalla sale en vez de "Conexión perdida". Nulo si no era nuestro mundo. */

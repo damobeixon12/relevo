@@ -38,8 +38,6 @@ import relevo.drive.Guardado.Marca;
 public final class Almacen {
 	/** Última versión igual en este PC y en Drive. */
 	public static final String PUBLICADO = "publicado.json";
-	/** La de antes, por si la última sale mal. */
-	public static final String ANTERIOR = "anterior.json";
 	/** Foto más reciente de la partida en marcha. */
 	public static final String REPLICA = "replica.json";
 
@@ -301,7 +299,7 @@ public final class Almacen {
 		return nombre;
 	}
 
-	/** Borra del almacén lo que ya no usa ninguna de las tres copias. */
+	/** Borra del almacén lo que ya no usa ninguna de las dos copias. */
 	public static void limpiar() throws IOException {
 		if (!Files.exists(OBJETOS)) {
 			return;
@@ -309,7 +307,7 @@ public final class Almacen {
 
 		Set<String> usados = new HashSet<>();
 
-		for (String cual : new String[] {PUBLICADO, ANTERIOR, REPLICA}) {
+		for (String cual : new String[] {PUBLICADO, REPLICA}) {
 			Manifiesto manifiesto = leer(cual);
 
 			if (manifiesto != null) {

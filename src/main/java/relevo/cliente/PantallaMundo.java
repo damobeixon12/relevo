@@ -42,6 +42,8 @@ import relevo.drive.Nube.Fase;
 final class PantallaMundo extends Screen {
 	private static final Logger LOG = LoggerFactory.getLogger("relevo");
 	private static final int MUNDOS = 5;
+	/** El de siempre de Minecraft. Quien use otro lo puede cambiar en cuenta.json. */
+	private static final int PUERTO = 25565;
 
 	private final Screen anterior;
 	/** Se ha pedido jugar: en cuanto se pueda se entra, sin más preguntas. */
@@ -230,7 +232,7 @@ final class PantallaMundo extends Screen {
 		} else if (estado.fase == Fase.SUBIENDO) {
 			mostrar(estado.jugador + " está guardando el mundo en Drive.\nEn cuanto termine podrás jugar.");
 			volverEn(4000);
-		} else if (estado.direccion == null) {
+		} else if (estado.direccion == null && estado.directa == null) {
 			mostrar(estado.jugador + " está abriendo el mundo…");
 			volverEn(3000);
 		} else if (receptor != null && estado.sesion.equals(receptor.sesion)) {
@@ -283,13 +285,12 @@ final class PantallaMundo extends Screen {
 			}
 		}));
 
-		Manifiesto previa = Almacen.leer(Almacen.ANTERIOR);
-
-		if (!pendiente && previa != null && Almacen.faltan(previa).isEmpty()) {
-			opciones.add(new Boton("Volver a la copia anterior (" + fecha(previa.fecha) + ")", () -> confirmar("¿Volver a la copia del " + fecha(previa.fecha) + "?",
-					"El mundo quedará como estaba entonces, para todos. La versión de ahora pasa a ser la \"copia anterior\", por si te arrepientes.",
-					() -> recuperar(cuenta, nube, previa))));
+		if (!pendiente && enDrive.version > 1) {
+			opciones.add(new Boton("Volver a una copia anterior…", () -> hacer(() -> elegirCopia(cuenta, nube))));
 		}
+
+		opciones.add(new Boton(cuenta.puerto > 0 ? "Entrada directa a este PC: sí, puerto " + cuenta.puerto : "Entrada directa a este PC: no",
+				() -> entradaDirecta(cuenta)));
 
 		if (!pendiente) {
 			opciones.add(new Boton("Dejar de usar este mundo compartido", () -> confirmar("¿Dejar de usarlo en este PC?",
@@ -348,15 +349,25 @@ final class PantallaMundo extends Screen {
 	// ---- Entrar ----
 
 	private void unirse(Cuenta cuenta, Local local, Estado estado) throws IOException {
+		mostrar("Entrando en el mundo de " + estado.jugador + "…");
+		String direccion = Partida.entrada(estado);
+
+		if (direccion == null) {
+			mostrar(estado.jugador + " está abriendo el mundo…");
+			entrar = true;
+			volverEn(3000);
+			return;
+		}
+
 		if (local.pendiente || local.asumir) {
 			mostrar("Guardando aparte tus cambios sin subir…");
 			String copia = Partida.apartarCambios(cuenta, local);
 			mostrar("Tenías cambios que no se llegaron a subir, y " + estado.jugador + " ya está jugando desde otra copia.\nLos tienes en Un jugador, en \""
-					+ copia + "\".", new Boton("Unirse a " + estado.jugador, () -> Partida.unirse(estado)));
+					+ copia + "\".", new Boton("Unirse a " + estado.jugador, () -> Partida.unirse(direccion)));
 			return;
 		}
 
-		Minecraft.getInstance().execute(() -> Partida.unirse(estado));
+		Minecraft.getInstance().execute(() -> Partida.unirse(direccion));
 	}
 
 	private void jugar(Cuenta cuenta, Nube nube, Manifiesto copia) throws IOException {
@@ -394,9 +405,43 @@ final class PantallaMundo extends Screen {
 		}
 	}
 
+	private void entradaDirecta(Cuenta cuenta) {
+		if (cuenta.puerto > 0) {
+			hacer(() -> {
+				cuenta.puerto = 0;
+				cuenta.guardar();
+				volverEn(1);
+			});
+			return;
+		}
+
+		confirmar("¿Tienes abierto el puerto " + PUERTO + " en tu router?",
+				"Cuando abras tú el mundo, tu amigo entrará directo a tu PC, con menos ping. En el router tiene que haber una regla TCP con el puerto " + PUERTO
+				+ " hacia este PC. Si no se puede entrar así, se usa e4mc como hasta ahora. Quien no tenga vuestro código no podrá quedarse.", () -> {
+					cuenta.puerto = PUERTO;
+					cuenta.guardar();
+					volverEn(1);
+				});
+	}
+
+	private void elegirCopia(Cuenta cuenta, Nube nube) throws IOException {
+		mostrar("Buscando las copias…");
+		List<Boton> opciones = new ArrayList<>();
+
+		for (Manifiesto copia : nube.copias()) {
+			opciones.add(new Boton(fecha(copia.fecha) + ", de " + copia.autor, () -> confirmar("¿Volver a la copia del " + fecha(copia.fecha) + "?",
+					"El mundo quedará como estaba entonces, para todos. La versión de ahora se queda entre las copias, por si te arrepientes.",
+					() -> recuperar(cuenta, nube, copia))));
+		}
+
+		opciones.add(new Boton("Dejarlo como está", () -> hacer(this::revisar)));
+		mostrar(opciones.size() == 1 ? "Todavía no hay copias anteriores." : "¿A qué copia quieres volver?", opciones.toArray(Boton[]::new));
+	}
+
 	/** La copia anterior se publica como una versión nueva, igual que si nos la hubiera pasado otro host. */
 	private void recuperar(Cuenta cuenta, Nube nube, Manifiesto previa) throws IOException {
 		mostrar("Volviendo a la copia anterior…");
+		nube.bajar(previa, 6, (hecho, total) -> progreso("Bajando la copia…", hecho, total));
 
 		if (Partida.reservar(nube) == null) {
 			volverEn(1);

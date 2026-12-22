@@ -70,6 +70,13 @@ public final class Perfiles {
 		return nuevo;
 	}
 
+	/** Si se vuelve a crear un mundo con ese nombre, que no aparezca el inventario del que se borró. */
+	static void olvidar(ServerPlayer player, String mundo) {
+		CompoundTag otros = porMundo(player.removeAttached(OTROS));
+		otros.remove(mundo);
+		player.setAttached(OTROS, otros);
+	}
+
 	/** Lleva al jugador a donde lo dejó en ese mundo. El perfil lo cambia {@link #cambiar} durante el propio viaje. */
 	static void viajar(ServerPlayer player, String mundo) {
 		MinecraftServer server = player.server;

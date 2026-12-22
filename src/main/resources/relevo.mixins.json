@@ -1,8 +1,8 @@
 {
 	"required": true,
 	"package": "relevo.mixin",
-	"compatibilityLevel": "JAVA_21",
-	"mixins": ["EntityMixin", "MinecraftServerAccessor", "MinecraftServerMixin", "PlayerAdvancementsMixin", "ServerPlayerMixin", "WorldDimensionsMixin"],
+	"compatibilityLevel": "JAVA_${java}",
+	"mixins": ["ChunkMapMixin", "EntityMixin", "MinecraftServerAccessor", "MinecraftServerMixin", "PlayerAdvancementsMixin", "ServerPlayerMixin", "WorldDimensionsMixin"],
 	"client": [
 		"cliente.ClientCommonPacketListenerImplMixin", "cliente.E4mcMixin", "cliente.MinecraftServerMixin", "cliente.PlayerListMixin",
 		"cliente.ServerGamePacketListenerImplMixin", "cliente.WorldOpenFlowsMixin"

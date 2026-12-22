@@ -208,7 +208,7 @@ final class Receptor {
 		local.guardar();
 
 		try {
-			new Nube(cuenta).avisar(Nube.Fase.JUGANDO, nueva, null);
+			new Nube(cuenta).heredar(nueva);
 			Proceso.iniciar(nueva);
 		} catch (IOException e) {
 			local.asumir = false;

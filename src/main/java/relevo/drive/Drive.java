@@ -19,7 +19,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -43,14 +45,40 @@ public final class Drive {
 	private String acceso;
 	private long caduca;
 
+	/** Cómo se ve este PC desde internet. Solo se pregunta si hay un puerto abierto en el router. */
+	static String ipPublica() throws IOException {
+		try (InputStream datos = URI.create(System.getProperty("relevo.ip", "https://checkip.amazonaws.com")).toURL().openStream()) {
+			String ip = new String(datos.readNBytes(64), StandardCharsets.UTF_8).strip();
+
+			if (!ip.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+				throw new IOException("No se sabe la dirección de internet de este PC");
+			}
+
+			return ip;
+		}
+	}
+
 	Drive(Cuenta cuenta) {
 		this.cuenta = cuenta;
 	}
 
 	/** Google ha dicho que no: reintentar no sirve. Un IOException normal es un fallo de red. */
-	public static final class ErrorDrive extends IOException {
+	public static class ErrorDrive extends IOException {
 		public ErrorDrive(String mensaje) {
 			super(mensaje);
+		}
+	}
+
+	static final class Lleno extends ErrorDrive {
+		Lleno() {
+			super("El Google Drive está lleno.");
+		}
+	}
+
+	/** Ya hay un archivo con ese identificador. */
+	private static final class YaExiste extends ErrorDrive {
+		YaExiste() {
+			super("Ese archivo ya existe en Drive.");
 		}
 	}
 
@@ -81,6 +109,44 @@ public final class Drive {
 				.POST(BodyPublishers.ofString(datos.toString())), INTENTOS)).get("id").getAsString();
 	}
 
+	/** Identificadores que nadie más va a tener, para crear archivos con {@link #crearTurno}. */
+	List<String> identificadores(int cuantos) throws IOException {
+		List<String> ids = new ArrayList<>();
+		json(enviar(() -> peticion("/drive/v3/files/generateIds?space=drive&count=" + cuantos), INTENTOS))
+				.getAsJsonArray("ids").forEach(id -> ids.add(id.getAsString()));
+		return ids;
+	}
+
+	/**
+	 * Crea un archivo con un identificador fijo. Google solo lo permite una vez, así que de dos PCs que lo intenten a la vez lo consigue uno.
+	 * Devuelve cuántos segundos lleva cogido por otro, o -1 si es nuestro.
+	 */
+	long crearTurno(String carpeta, String id, String nombre) throws IOException {
+		JsonObject datos = new JsonObject();
+		datos.addProperty("id", id);
+		datos.addProperty("name", nombre);
+		datos.addProperty("mimeType", "application/json");
+		datos.add("parents", lista(carpeta));
+
+		try {
+			crear(datos);
+			return -1;
+		} catch (YaExiste e) {
+			// Si se cortó la conexión después de crearlo, el que ya existe es el nuestro.
+			HttpResponse<InputStream> meta = enviar(() -> peticion("/drive/v3/files/" + codificar(id) + "?fields=name,modifiedTime"), INTENTOS);
+			Instant ahora = hora(meta);
+			JsonObject cogido = json(meta);
+			return cogido.get("name").getAsString().equals(nombre) ? -1
+					: Math.max(0, Duration.between(Instant.parse(cogido.get("modifiedTime").getAsString()), ahora).toSeconds());
+		}
+	}
+
+	private static Instant hora(HttpResponse<?> respuesta) {
+		return respuesta.headers().firstValue("Date")
+				.map(fecha -> ZonedDateTime.parse(fecha, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant())
+				.orElseGet(Instant::now);
+	}
+
 	void escribirTexto(String id, String contenido) throws IOException {
 		json(enviar(() -> peticion("/upload/drive/v3/files/" + codificar(id) + "?uploadType=media&fields=id")
 				.header("Content-Type", "application/json; charset=UTF-8")
@@ -90,9 +156,7 @@ public final class Drive {
 	Texto leerTexto(String id) throws IOException {
 		String ruta = "/drive/v3/files/" + codificar(id);
 		HttpResponse<InputStream> meta = enviar(() -> peticion(ruta + "?fields=modifiedTime"), INTENTOS);
-		Instant ahora = meta.headers().firstValue("Date")
-				.map(fecha -> ZonedDateTime.parse(fecha, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant())
-				.orElseGet(Instant::now);
+		Instant ahora = hora(meta);
 		Instant escrito = Instant.parse(json(meta).get("modifiedTime").getAsString());
 		String contenido = texto(enviar(() -> peticion(ruta + "?alt=media"), INTENTOS));
 		return new Texto(contenido, Math.max(0, Duration.between(escrito, ahora).toSeconds()));
@@ -247,7 +311,9 @@ public final class Drive {
 					intento--;
 					continue;
 				} else if (error.contains("storageQuotaExceeded")) {
-					throw new ErrorDrive("El Google Drive está lleno.");
+					throw new Lleno();
+				} else if (codigo == 409) {
+					throw new YaExiste();
 				} else if (codigo == 404) {
 					throw new ErrorDrive("No se encuentra el mundo en Drive. ¿Se ha borrado la carpeta?");
 				} else if (codigo != 429 && codigo < 500 && !error.contains("ateLimitExceeded")) {
