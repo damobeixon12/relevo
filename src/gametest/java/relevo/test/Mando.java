@@ -10,23 +10,34 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.BackupConfirmScreen;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.chat.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Maneja el Minecraft de prueba desde fuera: ejecuta las líneas que aparezcan en el archivo "ordenes" de su carpeta. */
 public final class Mando implements ClientModInitializer {
 	private static final Logger LOG = LoggerFactory.getLogger("mando");
+	private static BackupConfirmScreen aceptado;
 
 	@Override
 	public void onInitializeClient() {
 		Path ordenes = Minecraft.getInstance().gameDirectory.toPath().resolve("ordenes");
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
 			minecraft.options.pauseOnLostFocus = false;
+
+			// El mundo de pruebas es plano y "experimental", y a veces de una versión anterior: se abre sin copia.
+			if (minecraft.screen instanceof BackupConfirmScreen aviso && aviso != aceptado) {
+				aceptado = aviso;
+				aviso.children().stream().filter(pieza -> pieza instanceof Button boton && boton.getMessage().getString().startsWith("I "))
+						.map(Button.class::cast).findFirst().ifPresent(Mando::pulsar);
+			}
 
 			if (!Files.exists(ordenes)) {
 				return;
@@ -62,9 +73,10 @@ public final class Mando implements ClientModInitializer {
 			}
 
 			if (minecraft.player != null) {
-				texto.append(" # ").append(minecraft.player.position()).append(" host=").append(minecraft.getSingleplayerServer() != null)
+				texto.append(" # ").append(minecraft.player.position()).append(" en=").append(minecraft.player.level().dimension().location()).append(" host=").append(minecraft.getSingleplayerServer() != null)
 						.append(" jugadores=").append(minecraft.getConnection().getOnlinePlayers().size())
-						.append(" inventario=").append(minecraft.player.getInventory().items.stream().filter(item -> !item.isEmpty()).toList());
+						.append(" inventario=").append(minecraft.player.getInventory().items.stream().filter(item -> !item.isEmpty()).toList())
+						.append(" casco=").append(minecraft.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD));
 			}
 
 			LOG.info("VER {}", texto);
@@ -77,6 +89,16 @@ public final class Mando implements ClientModInitializer {
 		case "abrir" -> minecraft.createWorldOpenFlows().openWorld(resto, () -> LOG.info("cancelado"));
 		case "entrar" -> ConnectScreen.startConnecting(new TitleScreen(), minecraft, ServerAddress.parseString(resto),
 				new ServerData("prueba", resto, ServerData.Type.OTHER), false, null);
+		case "salir" -> {
+			//#if <1.21.6
+			minecraft.level.disconnect();
+			minecraft.disconnect(new GenericMessageScreen(Component.literal("Saliendo")));
+			//#else
+		//$ 	minecraft.level.disconnect(Component.literal("Saliendo"));
+		//$ 	minecraft.disconnect(new GenericMessageScreen(Component.literal("Saliendo")), false);
+			//#end
+			minecraft.setScreen(new TitleScreen());
+		}
 		case "altf4" -> minecraft.stop();
 		case "apagar" -> Runtime.getRuntime().halt(1);
 		default -> LOG.error("¿?");

@@ -109,6 +109,34 @@ public class MundosTest implements FabricGameTest {
 		terminar(t, p);
 	}
 
+	/** El inventario de otro mundo guardado con la 1.21, donde la armadura iba en Inventory y no se apuntaba la versión. */
+	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
+	public void actualizaLosInventariosDeUnMinecraftAnterior(GameTestHelper t) {
+		ServerPlayer p = survival(t);
+		comando(p, "creativo");
+		CompoundTag disco = Version.guardar(p);
+		CompoundTag survival = disco.getCompound("fabric:attachments").getCompound("relevo:otro_perfil").getCompound("survival");
+		survival.remove("DataVersion");
+		survival.remove("equipment");
+		CompoundTag casco = new CompoundTag();
+		casco.putByte("Slot", (byte) 103);
+		casco.putString("id", "minecraft:diamond_helmet");
+		casco.putInt("count", 1);
+		CompoundTag nombre = new CompoundTag();
+		nombre.putString("minecraft:custom_name", "\"El de siempre\"");
+		casco.put("components", nombre);
+		net.minecraft.nbt.ListTag objetos = new net.minecraft.nbt.ListTag();
+		objetos.add(casco);
+		survival.put("Inventory", objetos);
+		Version.cargar(p, disco);
+
+		comando(p, "survival");
+		ItemStack puesto = p.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD);
+		cierto(t, puesto.is(Items.DIAMOND_HELMET), "ha perdido el casco");
+		igual(t, puesto.getHoverName().getString(), "El de siempre", "nombre del casco");
+		terminar(t, p);
+	}
+
 	/** Si se quita la carpeta del mundo donde se quedó alguien, no puede aparecer en el survival con lo que llevaba. */
 	@GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 200)
 	public void quitarUnMundoNoCuelaSuInventario(GameTestHelper t) {

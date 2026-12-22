@@ -14,7 +14,16 @@ Descárgalo en [Releases](../../releases/latest). Hay uno por cada grupo de vers
 
 | Tu Minecraft | Archivo |
 |---|---|
-@@TABLA@@
+| 1.21 y 1.21.1 | `relevo-mc1.21-0.4.0.jar` |
+| 1.21.2 y 1.21.3 | `relevo-mc1.21.2-0.4.0.jar` |
+| 1.21.4 | `relevo-mc1.21.4-0.4.0.jar` |
+| 1.21.5 | `relevo-mc1.21.5-0.4.0.jar` |
+| 1.21.6 a 1.21.8 | `relevo-mc1.21.6-0.4.0.jar` |
+| 1.21.9 y 1.21.10 | `relevo-mc1.21.9-0.4.0.jar` |
+| 1.21.11 | `relevo-mc1.21.11-0.4.0.jar` |
+| 26.1 a 26.1.2 | `relevo-mc26.1.2-0.4.0.jar` |
+| 26.2 | `relevo-mc26.2-0.4.0.jar` |
+| 26.3 | `relevo-mc26.3-0.4.0.jar` |
 
 Ponedlo los dos en la carpeta de mods, junto a Fabric API para esa misma versión. Si tenéis e4mc suelto, quitadlo: ya va dentro.
 

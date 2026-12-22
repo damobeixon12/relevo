@@ -400,6 +400,10 @@ public final class Emisor {
 
 	/** Se repite cada pocos segundos: si no llega nada en 30, Minecraft da la conexión por perdida. */
 	private void avisar() {
+		//#if >=1.21.9
+		//$ // Lo que manda la red espera a un tick, y al cerrar ya no hay: sin esto no llegarían las respuestas del amigo.
+		//$ server.packetProcessor().processQueuedPackets();
+		//#end
 		if (Util.getMillis() - aviso > 5000) {
 			aviso = Util.getMillis();
 			invitados.values().stream().filter(invitado -> invitado.conexion.isAcceptingMessages())

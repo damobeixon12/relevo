@@ -12,6 +12,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.resources.ResourceKey;
@@ -19,6 +20,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -59,15 +62,27 @@ public final class Perfiles {
 		return ResourceKey.create(Registries.DIMENSION, id == null ? Level.OVERWORLD.location() : id);
 	}
 
-	/** Hasta la 0.2.0 solo había otro mundo, y se guardaba su perfil a secas. */
 	private static CompoundTag porMundo(CompoundTag otros) {
-		if (otros == null || !otros.contains("Dimension", Tag.TAG_STRING)) {
-			return otros == null ? new CompoundTag() : otros;
+		CompoundTag nuevo = new CompoundTag();
+
+		if (otros == null) {
+			return nuevo;
 		}
 
-		CompoundTag nuevo = new CompoundTag();
-		nuevo.put(mundo(dimension(otros)), otros);
+		if (otros.contains("Dimension", Tag.TAG_STRING)) {
+			// Hasta la 0.2.0 solo había otro mundo, y se guardaba su perfil a secas.
+			nuevo.put(mundo(dimension(otros)), alDia(otros));
+		} else {
+			otros.getAllKeys().forEach(mundo -> nuevo.put(mundo, alDia(otros.getCompound(mundo))));
+		}
+
 		return nuevo;
+	}
+
+	/** Al pasar a un Minecraft más nuevo, el juego solo actualiza el perfil en uso: sin esto se perderían objetos de los demás. */
+	private static CompoundTag alDia(CompoundTag perfil) {
+		int version = NbtUtils.getDataVersion(perfil, 3953); // Hasta la 0.3.0 no se apuntaba, y solo había para la 1.21.
+		return NbtUtils.addCurrentDataVersion(DataFixTypes.PLAYER.updateToCurrentVersion(DataFixers.getDataFixer(), perfil.copy(), version));
 	}
 
 	/** Si se vuelve a crear un mundo con ese nombre, que no aparezca el inventario del que se borró. */
@@ -109,7 +124,7 @@ public final class Perfiles {
 		}
 
 		CompoundTag survival = otros.getCompound(SURVIVAL);
-		CompoundTag saliente = datos.copy();
+		CompoundTag saliente = NbtUtils.addCurrentDataVersion(datos.copy());
 		saliente.getCompound(AttachmentTarget.NBT_ATTACHMENT_KEY).remove(ID.toString());
 		otros.remove(SURVIVAL);
 		otros.put(mundo(quitado), saliente);
@@ -140,7 +155,7 @@ public final class Perfiles {
 			entrante = perfilNuevo(player, Mundos.modo(destino));
 		}
 
-		CompoundTag saliente = Version.guardar(player);
+		CompoundTag saliente = NbtUtils.addCurrentDataVersion(Version.guardar(player));
 
 		limpiar(player);
 		entrante.put("Pos", saliente.get("Pos"));
